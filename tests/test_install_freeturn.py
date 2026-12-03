@@ -222,6 +222,30 @@ def test_freeturn_install_order_and_cli_args():
     assert "bash " not in files and "| bash" not in files
 
 
+def test_wg_subnet_detected_value_is_canonicalized():
+    text = INSTALL.read_text(encoding="utf-8")
+
+    # Детект берёт адрес с интерфейса (host bits) и канонизирует в адрес сети;
+    # без IPv4 или при мусоре остаётся дефолт 10.66.66.0/24.
+    assert 'ip -4 addr show "$WG_DETECTED"' in text
+    assert 'valid_cidr "$WG_SUBNET_DEFAULT"' in text
+    assert 'canonical_cidr "$WG_SUBNET_DEFAULT"' in text
+
+    # Повторный прогон сохраняет WG_SUBNET из .env, а не перезаписывает детектом.
+    assert '"${WG_SUBNET:-$WG_SUBNET_DEFAULT}"' in text
+
+    # Итог канонизируется и для --defaults, и для ручного ввода с host bits.
+    ask = (
+        'ask_valid WG_SUBNET  "Подсеть WireGuard (клиенты FreeTurn)" '
+        '"${WG_SUBNET:-$WG_SUBNET_DEFAULT}" valid_cidr'
+    )
+    canon = 'WG_SUBNET=$(canonical_cidr "$WG_SUBNET_INPUT")'
+    assert ask in text
+    assert canon in text
+    assert 'die "не удалось канонизировать WG_SUBNET' in text
+    assert text.index(ask) < text.index(canon)
+
+
 def test_freeturn_disable_legacy_wdtt_cleans_runtime_socket():
     body = extract_function(INSTALL, "freeturn_disable_legacy_wdtt")
     assert "[ -e /run/wireguard/wdtt0.sock ]" in body

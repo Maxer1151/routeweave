@@ -1438,8 +1438,16 @@ WG_DETECTED=$(ip link show type wireguard 2>/dev/null | awk -F: '/^[0-9]+:/{prin
 WG_SUBNET_DEFAULT="10.66.66.0/24"
 if [ -n "$WG_DETECTED" ]; then
   info "Обнаружен WireGuard-интерфейс: $WG_DETECTED (FreeTurn/legacy WDTT)"
-  WG_SUBNET_DEFAULT=$(ip -4 addr show "$WG_DETECTED" | awk '/inet /{print $2; exit}')
-  [ -n "$WG_SUBNET_DEFAULT" ] || WG_SUBNET_DEFAULT="10.66.66.0/24"
+  # На интерфейсе лежит адрес хоста (10.66.66.1/24), а upstream FreeTurn
+  # требует адрес сети. Канонизируем CIDR; без IPv4/при мусоре — дефолт.
+  WG_SUBNET_DEFAULT=$(ip -4 addr show "$WG_DETECTED" 2>/dev/null \
+    | awk '/inet /{print $2; exit}' || true)
+  if [ -n "$WG_SUBNET_DEFAULT" ] && valid_cidr "$WG_SUBNET_DEFAULT"; then
+    WG_SUBNET_DEFAULT=$(canonical_cidr "$WG_SUBNET_DEFAULT") \
+      || WG_SUBNET_DEFAULT="10.66.66.0/24"
+  else
+    WG_SUBNET_DEFAULT="10.66.66.0/24"
+  fi
 elif [ -f "$FREETURN_WG_CONF" ]; then
   info "Обнаружен FreeTurn (ft-wg0) — подсеть $WG_SUBNET_DEFAULT"
 elif [ -d /etc/wdtt ] || ip link show wdtt0 >/dev/null 2>&1; then
@@ -1507,8 +1515,15 @@ ask_valid SOCKS_URL  "Socks/http-прокси для гео (можно пуст
   "формат socks5h://[user:pass@]host:port (допустимы socks5, socks5h, socks, http; https не поддерживается — TLS к прокси нет)"
 ask_valid BASE_DOMAIN "Домен для CF Worker (поддомен dpdns.org, можно пусто)" "${BASE_DOMAIN:-}" valid_base_domain \
   "строчные латинские буквы, цифры, точки и дефис; каждая метка 1..63 символа"
-ask_valid WG_SUBNET  "Подсеть WireGuard (клиенты FreeTurn)" "$WG_SUBNET_DEFAULT" valid_cidr \
+ask_valid WG_SUBNET  "Подсеть WireGuard (клиенты FreeTurn)" "${WG_SUBNET:-$WG_SUBNET_DEFAULT}" valid_cidr \
   "ожидается IPv4-подсеть, например 10.66.66.0/24"
+# Host bits ломают `freeturn apply --wg-net` (нужен адрес сети), поэтому
+# канонизируем и неинтерактивный, и ручной ввод.
+WG_SUBNET_INPUT=$WG_SUBNET
+if ! WG_SUBNET=$(canonical_cidr "$WG_SUBNET_INPUT") || [ -z "$WG_SUBNET" ]; then
+  die "не удалось канонизировать WG_SUBNET «$WG_SUBNET_INPUT»"
+fi
+unset WG_SUBNET_INPUT
 ask_valid PANEL_PORT "Порт веб-панели" "${PANEL_PORT:-8080}" valid_port \
   "целое число 1..65535"
 ask_valid PANEL_USER "Логин панели" "${PANEL_USER:-admin}" valid_user \
