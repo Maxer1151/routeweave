@@ -222,6 +222,65 @@ def test_freeturn_install_order_and_cli_args():
     assert "bash " not in files and "| bash" not in files
 
 
+def test_freeturn_disable_legacy_wdtt_cleans_runtime_socket():
+    body = extract_function(INSTALL, "freeturn_disable_legacy_wdtt")
+    assert "[ -e /run/wireguard/wdtt0.sock ]" in body
+    assert "rm -f /run/wireguard/wdtt0.sock" in body
+    assert "rmdir /run/wireguard 2>/dev/null || true" in body
+    # Каталог не сносим рекурсивно: в нём могут быть чужие сокеты.
+    assert "rm -rf /run/wireguard" not in body
+
+
+def test_freeturn_remove_upstream_rules_covers_all_postup_rules():
+    body = extract_function(INSTALL, "freeturn_remove_upstream_rules")
+    assert "for _ in 1 2 3; do" in body
+    for rule in (
+        '-t nat -D POSTROUTING -s "$WG_SUBNET" ! -d "$WG_SUBNET" -j MASQUERADE',
+        '-D FORWARD -i "$FREETURN_WG_IFACE" -j ACCEPT',
+        (
+            "-D FORWARD -o \"$FREETURN_WG_IFACE\" -m conntrack "
+            "--ctstate RELATED,ESTABLISHED -j ACCEPT"
+        ),
+        (
+            "-t mangle -D FORWARD -o \"$FREETURN_WG_IFACE\" -p tcp "
+            "--tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"
+        ),
+    ):
+        assert rule in body, f"helper не удаляет {rule}"
+    # Наличие проверяется через -C, удаление — через -D.
+    assert body.count(" -C ") == 4
+    assert body.count(" -D ") == 4
+
+
+def test_freeturn_install_recovers_stale_interface_and_order():
+    body = extract_function(INSTALL, "install_freeturn")
+    apply_pos = body.index('freeturn_apply "$key" "$host"')
+    pre = body[:apply_pos]
+    post = body[apply_pos:]
+
+    # До apply: прошлый неудачный запуск оставил интерфейс без активного
+    # юнита — удаляем его и runtime-правила, иначе apply упадёт.
+    assert 'ip link show "$FREETURN_WG_IFACE"' in pre
+    assert 'systemctl is-active --quiet "wg-quick@$FREETURN_WG_IFACE"' in pre
+    assert 'ip link del "$FREETURN_WG_IFACE"' in pre
+    assert "freeturn_remove_upstream_rules" in pre
+
+    # После apply: stop → fallback link del → снятие правил → sanitize →
+    # reset-failed → restart. Нельзя полагаться на ExecStop wg-quick.
+    order = [
+        'systemctl stop "wg-quick@$FREETURN_WG_IFACE"',
+        'ip link show "$FREETURN_WG_IFACE"',
+        'ip link del "$FREETURN_WG_IFACE"',
+        "freeturn_remove_upstream_rules",
+        'freeturn_sanitize_wg_conf "$FREETURN_WG_CONF"',
+        'systemctl reset-failed "wg-quick@$FREETURN_WG_IFACE"',
+        'systemctl restart "wg-quick@$FREETURN_WG_IFACE"',
+        "freeturn_wg_ok || return 1",
+    ]
+    positions = [post.index(needle) for needle in order]
+    assert positions == sorted(positions), "нарушен порядок post-apply"
+
+
 def test_freeturn_sanitize_wg_conf_keeps_tcpmss(tmp_path):
     conf = tmp_path / "ft-wg0.conf"
     conf.write_text(

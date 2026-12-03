@@ -374,6 +374,12 @@ def test_static_uninstall_removes_freeturn_but_keeps_wdtt_and_udp_port():
     # Остановка до удаления ft-wg0.conf: wg-quick успевает снять свои правила.
     assert 'do_systemctl disable --now "$FREETURN_SERVICE"' in text
     assert 'do_systemctl disable --now "wg-quick@$FREETURN_WG_IFACE"' in text
+    # Fallback на случай, когда wg-quick down не снял ft-wg0 из-за AppArmor.
+    section = text.split(
+        'do_systemctl disable --now "wg-quick@$FREETURN_WG_IFACE"', 1
+    )[1].split("for unit in", 1)[0]
+    assert 'ip link show "$FREETURN_WG_IFACE"' in section
+    assert 'do_ip link del "$FREETURN_WG_IFACE"' in section
     assert 'do_rm "/etc/systemd/system/$FREETURN_SERVICE"' in text
     assert 'do_rm_rf "$FREETURN_PREFIX"' in text
     assert 'do_rm "$FREETURN_CLI" "$FREETURN_KEY_FILE" "$FREETURN_WG_CONF"' in text

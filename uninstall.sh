@@ -585,6 +585,13 @@ info "Остановка и отключение сервисов..."
 if [ "$FREETURN_PRESENT" = 1 ]; then
   do_systemctl disable --now "$FREETURN_SERVICE" || true
   do_systemctl disable --now "wg-quick@$FREETURN_WG_IFACE" || true
+  # wg-quick down может не найти ft-wg0 из-за AppArmor на /run/wireguard
+  # (там остаётся сокет WDTT). Добиваем интерфейс напрямую, иначе он
+  # переживёт удаление ft-wg0.conf.
+  if command -v ip >/dev/null 2>&1 \
+     && ip link show "$FREETURN_WG_IFACE" >/dev/null 2>&1; then
+    do_ip link del "$FREETURN_WG_IFACE" || true
+  fi
 fi
 for unit in "${UNITS[@]}"; do
   do_systemctl disable --now "$unit" || true

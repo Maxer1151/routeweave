@@ -1153,6 +1153,15 @@ freeturn_disable_legacy_wdtt() {
       return 1
     fi
   fi
+  # WDTT userspace (wireguard-go) оставляет /run/wireguard/wdtt0.sock.
+  # AppArmor-профиль wg на Ubuntu 26.04 запрещает чтение /run/wireguard/:
+  # `wg show interfaces` падает с Permission denied, из-за чего wg-quick down
+  # не находит интерфейс. Убираем только сокет WDTT; каталог — лишь если пуст.
+  if [ -e /run/wireguard/wdtt0.sock ]; then
+    rm -f /run/wireguard/wdtt0.sock
+    info "FreeTurn: удалён runtime-сокет WDTT /run/wireguard/wdtt0.sock"
+  fi
+  rmdir /run/wireguard 2>/dev/null || true
   return 0
 }
 
@@ -1172,6 +1181,24 @@ freeturn_apply() { # freeturn_apply <ключ> <host>
     return 1
   fi
   ok "FreeTurn apply: ok (proto 3)"
+  return 0
+}
+
+# upstream wg_write_conf добавляет свои PostUp-правила в nat/FORWARD/mangle.
+# Routeweave делает NAT/forwarding в собственных цепочках, поэтому эти
+# правила только обходят firewall. Снимаем ровно их; повторяем до 3 раз,
+# потому что после неудачных wg-quick down/up могли остаться дубликаты.
+freeturn_remove_upstream_rules() {
+  for _ in 1 2 3; do
+    iptables -w 5 -t nat -C POSTROUTING -s "$WG_SUBNET" ! -d "$WG_SUBNET" -j MASQUERADE 2>/dev/null \
+      && iptables -w 5 -t nat -D POSTROUTING -s "$WG_SUBNET" ! -d "$WG_SUBNET" -j MASQUERADE 2>/dev/null || true
+    iptables -w 5 -C FORWARD -i "$FREETURN_WG_IFACE" -j ACCEPT 2>/dev/null \
+      && iptables -w 5 -D FORWARD -i "$FREETURN_WG_IFACE" -j ACCEPT 2>/dev/null || true
+    iptables -w 5 -C FORWARD -o "$FREETURN_WG_IFACE" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null \
+      && iptables -w 5 -D FORWARD -o "$FREETURN_WG_IFACE" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true
+    iptables -w 5 -t mangle -C FORWARD -o "$FREETURN_WG_IFACE" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null \
+      && iptables -w 5 -t mangle -D FORWARD -o "$FREETURN_WG_IFACE" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
+  done
   return 0
 }
 
@@ -1224,18 +1251,34 @@ install_freeturn() {
   host=$(freeturn_public_host) \
     || { ft_fail "не удалось определить публичный IPv4 — задайте FT_HOST"; return 1; }
 
+  # Прошлый неудачный запуск мог оставить ft-wg0 без активного юнита:
+  # `wg-quick down` ломается из-за AppArmor на /run/wireguard, и apply в таком
+  # состоянии падает с "already exists". Убираем интерфейс и runtime-правила.
+  if ip link show "$FREETURN_WG_IFACE" >/dev/null 2>&1 \
+     && ! systemctl is-active --quiet "wg-quick@$FREETURN_WG_IFACE"; then
+    info "FreeTurn: удаляю оставшийся $FREETURN_WG_IFACE от неудачного запуска"
+    ip link del "$FREETURN_WG_IFACE" >/dev/null 2>&1 || true
+    freeturn_remove_upstream_rules
+  fi
+
   info "FreeTurn: apply (systemd, UDP $FREETURN_DTLS_PORT, WG $FREETURN_WG_PORT)..."
   freeturn_apply "$key" "$host" || return 1
 
-  # apply создал ft-wg0.conf с PostUp/PostDown MASQUERADE/FORWARD и уже
-  # применил их. Сначала останавливаем wg-quick по исходному конфигу, чтобы
-  # PostDown снял эти правила, затем чистим конфиг и поднимаем интерфейс с
-  # санитайзом. fw-base.sh делает NAT/forwarding сам.
+  # Не полагаемся на ExecStop wg-quick: AppArmor-профиль wg на Ubuntu 26.04
+  # не даёт читать /run/wireguard/ (там остаётся сокет WDTT), `wg show
+  # interfaces` падает, и wg-quick down не находит ft-wg0. Поэтому после
+  # stop добиваем интерфейс через ip link del и снимаем runtime-правила
+  # upstream вручную: fw-base.sh делает NAT/forwarding сам.
   systemctl stop "wg-quick@$FREETURN_WG_IFACE" >/dev/null 2>&1 || true
+  if ip link show "$FREETURN_WG_IFACE" >/dev/null 2>&1; then
+    ip link del "$FREETURN_WG_IFACE" >/dev/null 2>&1 || true
+  fi
+  freeturn_remove_upstream_rules
   if ! freeturn_sanitize_wg_conf "$FREETURN_WG_CONF"; then
     ft_fail "не удалось очистить $FREETURN_WG_CONF от MASQUERADE/FORWARD"
     return 1
   fi
+  systemctl reset-failed "wg-quick@$FREETURN_WG_IFACE" >/dev/null 2>&1 || true
   if ! systemctl restart "wg-quick@$FREETURN_WG_IFACE" >/dev/null 2>&1; then
     ft_fail "wg-quick@$FREETURN_WG_IFACE не запустился — проверьте $FREETURN_WG_CONF"
     return 1
