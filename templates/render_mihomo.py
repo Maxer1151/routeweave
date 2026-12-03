@@ -16,7 +16,7 @@
     SERVER_IP, если он пуст — 127.0.0.1). 0.0.0.0 разрешён, но с
     предупреждением: API окажется доступен из WAN.
   * DNS_BIND — адрес DNS-листенера (по умолчанию 0.0.0.0:53: DNS нужен и
-    LAN, и `127.0.0.1` — через него резолвит Tailscale MagicDNS, и wdtt0).
+    LAN, и `127.0.0.1` — через него резолвит Tailscale MagicDNS, и ft-wg0).
   * MIHOMO_ALLOW_LAN=yes — включить allow-lan (по умолчанию false: mixed-port
     слушает только доверенные адреса, доступ из LAN не открывается сам).
   * MIHOMO_TUN_MTU — MTU TUN (по умолчанию 1280, допустимо 576..9000).
@@ -68,7 +68,7 @@ DEFAULT_OUT_FILE = "/etc/routeweave/config.yaml"
 # а не 0.0.0.0. Иначе панель/API видны из WAN при INPUT policy ACCEPT.
 # (DNS — исключение, см. DEFAULT_DNS_BIND ниже.)
 DEFAULT_BIND = "127.0.0.1"
-# DNS по умолчанию слушает все адреса: его спрашивают LAN и wdtt0, а
+# DNS по умолчанию слушает все адреса: его спрашивают LAN и ft-wg0, а
 # Tailscale MagicDNS форвардит на 127.0.0.1:53. Привязка к SERVER_IP ломала
 # loopback-резолв и DNS шлюза. Доступ из WAN закрывает ROUTEWEAVE-IN.
 DEFAULT_DNS_BIND = "0.0.0.0"

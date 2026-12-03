@@ -21,7 +21,7 @@
 # Метка по умолчанию — 0x200000. 0x40000 занят tailscale (subnet-route),
 # 0x80000 — zapret, 0x100000 — NAT-режим exit node: пересечение с ними
 # запрещено (validate_mark), иначе мы бы ломали чужую маршрутизацию.
-# Приоритеты 8990 (WDTT), 8991 (tailnet), 8992 (NAT exit node), 9000/9001/9002
+# Приоритеты 8990 (FreeTurn, legacy WDTT), 8991 (tailnet), 8992 (NAT exit node), 9000/9001/9002
 # (mihomo) тоже зарезервированы.
 #
 # restore-mark стоит ПЕРВЫМ в цепочке намеренно: у ответа контейнера src
@@ -101,7 +101,7 @@ esac
 # exit node из fw-base.sh. Пересечение проверяем побитово — частичное
 # совпадение битов ломает restore-mark и policy-routing так же, как полное.
 RESERVED_MARKS="0x40000 0x80000 0x100000"
-# Приоритеты других компонентов: 8990 — WDTT, 8991 — tailnet, 8992 — NAT
+# Приоритеты других компонентов: 8990 — FreeTurn (legacy WDTT), 8991 — tailnet, 8992 — NAT
 # exit node, 9000/9001/9002 — policy-routing mihomo.
 RESERVED_PRIOS="8990 8991 8992 9000 9001 9002"
 
@@ -134,7 +134,7 @@ if [ "$WAN_INGRESS_RULE_PRIO" -lt 1 ] || [ "$WAN_INGRESS_RULE_PRIO" -gt 32765 ];
 fi
 for reserved in $RESERVED_PRIOS; do
   if [ "$WAN_INGRESS_RULE_PRIO" -eq "$reserved" ]; then
-    die "WAN_INGRESS_RULE_PRIO=$reserved зарезервирован (8990 — WDTT, 8991 — tailnet, 8992 — NAT-режим exit node, 9000/9001/9002 — mihomo); выберите другой, например 8993"
+    die "WAN_INGRESS_RULE_PRIO=$reserved зарезервирован (8990 — FreeTurn/legacy WDTT, 8991 — tailnet, 8992 — NAT-режим exit node, 9000/9001/9002 — mihomo); выберите другой, например 8993"
   fi
 done
 

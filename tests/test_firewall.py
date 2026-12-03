@@ -79,7 +79,7 @@ def started(tmp_path_factory):
         pytest.skip(f"ip netns add недоступен: {res.stderr.strip()}")
 
     try:
-        for iface in ("lan0", "wdtt0", "wg0", "tailscale0"):
+        for iface in ("lan0", "ft-wg0", "wdtt0", "wg0", "tailscale0"):
             ns_ok("ip", "link", "add", iface, "type", "dummy")
             ns_ok("ip", "link", "set", iface, "up")
         ns_ok("ip", "link", "set", "lo", "up")
@@ -117,9 +117,10 @@ def test_quic_drop_above_accepts(started):
 
 def test_vpn_ifaces(started):
     rules = chain_rules()
-    assert any("-i wdtt0" in r for r in rules), "wdtt0 не попал в правила"
+    assert any("-i ft-wg0" in r for r in rules), "ft-wg0 не попал в правила"
+    assert any("-i wdtt0" in r for r in rules), "legacy wdtt0 не попал в правила"
     assert any("-i wg0" in r for r in rules), "wg0 не попал в правила"
-    # wg+ не матчит wdtt0, поэтому в правилах его быть не должно
+    # wg+ не матчит ft-wg0/wdtt0, поэтому в правилах его быть не должно
     assert not any("wg+" in r for r in rules)
 
 
@@ -165,7 +166,7 @@ def test_second_start_does_not_duplicate(started):
     assert sum(1 for ln in lines if ln.startswith("8991:")) == 1, lines
 
 
-def test_wdtt_ip_rule(started):
+def test_freeturn_ip_rule(started):
     out = ns_ok("ip", "rule")
     assert "10.77.0.0/24" in out
     assert sum(1 for ln in out.splitlines() if ln.startswith("8990:")) == 1, out

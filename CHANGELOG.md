@@ -4,6 +4,100 @@
 Версии и даты не выдумываются: изменения копятся в `Unreleased` и получают
 номер при выпуске.
 
+## [2026-12-03]
+
+### Добавлено
+
+- FreeTurn v5.0.0 (`hackdiaz-dev/free-turn-proxy`) как замена WDTT-Plus на
+  сервере при `INSTALL_FREETURN=yes`: systemd-юнит
+  `free-turn-proxy.service`, закреплённый бинарь
+  `/opt/free-turn-proxy/server`, CLI `/usr/local/bin/freeturn`, ядерный
+  WireGuard `ft-wg0` под `wg-quick@ft-wg0.service`, backend на
+  `127.0.0.1:51820`. Правила Routeweave не открывают `51820/udp` и не
+  пробрасывают его; `wg-quick` при этом слушает порт на всех интерфейсах.
+  Внешний `56000/udp`, подсеть `10.66.66.0/24` и шлюз `10.66.66.1` не
+  меняются.
+- Установщик: `INSTALL_FREETURN=yes|no` (по умолчанию `no`, `--defaults` —
+  `no`) и `FT_HOST` — адрес сервера в ссылках клиентов; по умолчанию
+  определяется публичный IPv4. Скачанные `install.sh` и
+  `server-linux-<arch>` сверяются с sha256, зашитыми в `install.sh`.
+- Выдача клиентов: `freeturn client add <имя>` и `freeturn client qr
+  <имя>`, ссылка `freeturn://…`; QR-раздача на `8088/tcp` поднимается
+  вручную, а FreeTurn сам временно открывает порт в ufw/iptables на TTL
+  (по умолчанию 15 минут) и закрывает после. На роутере порт не
+  пробрасывается.
+- Firewall: `ft-wg0` добавлен в VPN-интерфейсы, сохранён `ip rule` 8990
+  для `WG_SUBNET`, добавлено возвратное правило TUN → `ft-wg0` для
+  `ESTABLISHED,RELATED`.
+- Health-монитор `routeweave-freeturn-health.{sh,service,timer}` и лог
+  `/var/log/routeweave/freeturn-health.log` с полями `ft=`, `wg_peers=`,
+  `wg_peers_2m=`.
+- `docs/freeturn-migration.md` — установка, проверка, выдача ссылок,
+  Android, миграция с WDTT и откат.
+- Android «VPN Авто» 1.4: управление FreeTurn через
+  `com.freeturn.app.service.ProxyShortcutActivity`
+  (`START_PROXY`/`STOP_PROXY`), проверка разрешения «Поверх других
+  приложений» и уведомление-фолбэк.
+
+### Изменено
+
+- Миграция с WDTT-Plus: установщик выключает `wdtt`, но сохраняет
+  `/etc/wdtt`, `/usr/local/bin/wdtt-server` и `wdtt.service` для отката в
+  течение одного релиза.
+- `ft-wg0.conf` после `freeturn apply` очищается от `PostUp`/`PostDown` с
+  `MASQUERADE` и `FORWARD`: NAT и forwarding остаются за Routeweave,
+  `TCPMSS` clamp сохраняется.
+- Compose override переименован в `docker-compose.vpn.yml` с
+  `VPN_SERVER_IP`; drop-in Docker — `docker.service.d/10-vpn.conf`. Второй
+  bind tg-ws-proxy на `10.66.66.1:1443` и настройки Telegram-прокси не
+  меняются.
+- Панель: подписи и подсказки переведены с WDTT-Plus на FreeTurn;
+  `WG_SUBNET` в статусе остаётся `10.66.66.0/24`.
+- `NOTICE` и `SECURITY.md` описывают FreeTurn, legacy-статус WDTT-Plus и
+  новые лицензионные границы.
+
+### Удалено
+
+- Установка WDTT-Plus: установщик больше не скачивает и не ставит
+  `wdtt-server`, не включает `wdtt.service`. Legacy-файлы на хосте
+  сохраняются только для отката.
+- Юниты `routeweave-wdtt-health.{sh,service,timer}` заменены на
+  `routeweave-freeturn-health.*`; старый лог `wdtt-health.log` больше не
+  пишется.
+- Старые `docker-compose.wdtt.yml` и drop-in `docker-10-wdtt.conf` больше не
+  используются: их заменили `docker-compose.vpn.yml` и `10-vpn.conf`.
+
+### Устарело
+
+- `INSTALL_WDTT` — устаревший алиас `INSTALL_FREETURN`: принимается с
+  предупреждением и будет удалён после периода отката.
+- Поддержка WDTT-Plus — только откат в течение одного релиза; обновлений и
+  исправлений безопасности для неё нет.
+
+### Безопасность
+
+- FreeTurn v5.0.0 закреплён по sha256: `install.sh` `970c2a6d…`,
+  `server-linux-amd64` `ee697992…`, `server-linux-arm64` `80237ea4…`.
+  Скачанный `install.sh` не запускается как установщик — только как CLI
+  после проверки суммы.
+- Ключ обфускации — `/etc/routeweave/freeturn.env` с правами `0600
+  root:root`; в `.env`, логи и сводку установщика не попадает.
+- Routeweave не открывает `8088/tcp` в своём firewall и не пробрасывает его
+  на роутере. Сам `freeturn client qr` временно добавляет правило в
+  ufw/iptables на TTL (по умолчанию 15 минут) и снимает его; ссылка
+  `freeturn://` равносильна ключам.
+- `ft-wg0` слушает `51820/udp` на всех интерфейсах (особенность `wg-quick`):
+  Routeweave не добавляет `ACCEPT` и не пробрасывает порт, но при выключенном
+  ufw и политике `INPUT` `ACCEPT` порт нужно закрыть вручную; не добавляйте
+  `51820` в `WAN_PORTS`.
+- Санитайз `ft-wg0` не даёт `wg-quick` поставить `FORWARD ACCEPT` выше
+  `ROUTEWEAVE-FWD` и обойти политику firewall.
+- Legacy-файлы WDTT после периода отката нужно удалить: бинарь не
+  обновляется, а его GPL-3.0-поставка неполна (нет текста лицензии и
+  исходников в релизном архиве).
+- Лицензии: FreeTurn core — HBL, Android-клиент — GPL-3.0; бинарь и APK
+  скачиваются отдельно и в репозиторий не входят.
+
 ## [Unreleased]
 
 ### Добавлено

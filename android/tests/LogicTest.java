@@ -53,7 +53,7 @@ public final class LogicTest {
         targets();
         rules();
         retryDelays();
-        windows();
+        backgroundStart();
 
         if (failures > 0) {
             System.out.println("ПРОВАЛЕНО: " + failures + " из " + checks);
@@ -1001,9 +1001,9 @@ public final class LogicTest {
         eq("targetFor(WIFI доверенная)", VpnType.NONE, Logic.targetFor(NetKind.WIFI, true));
         eq("targetFor(WIFI незнакомая)",
                 VpnType.TAILSCALE, Logic.targetFor(NetKind.WIFI, false));
-        eq("targetFor(MOBILE)", VpnType.WDTT, Logic.targetFor(NetKind.MOBILE, false));
+        eq("targetFor(MOBILE)", VpnType.FREETURN, Logic.targetFor(NetKind.MOBILE, false));
         eq("targetFor(MOBILE, trusted игнорируется)",
-                VpnType.WDTT, Logic.targetFor(NetKind.MOBILE, true));
+                VpnType.FREETURN, Logic.targetFor(NetKind.MOBILE, true));
         eq("targetFor(OTHER)", VpnType.NONE, Logic.targetFor(NetKind.OTHER, false));
         eq("targetFor(NONE)", VpnType.NONE, Logic.targetFor(NetKind.NONE, true));
     }
@@ -1029,23 +1029,23 @@ public final class LogicTest {
                 Logic.ruleSatisfied(NetKind.WIFI, true, VpnType.TAILSCALE, false, true, true));
         check("ruleSatisfied: exit не активен",
                 !Logic.ruleSatisfied(NetKind.WIFI, true, VpnType.TAILSCALE, false, true, false));
-        check("ruleSatisfied: незнакомая Wi-Fi + WDTT",
-                !Logic.ruleSatisfied(NetKind.WIFI, true, VpnType.WDTT, false, false, false));
+        check("ruleSatisfied: незнакомая Wi-Fi + FreeTurn",
+                !Logic.ruleSatisfied(NetKind.WIFI, true, VpnType.FREETURN, false, false, false));
         check("ruleSatisfied: незнакомая Wi-Fi без VPN",
                 !Logic.ruleSatisfied(NetKind.WIFI, false, VpnType.TAILSCALE, false, false, false));
         check("ruleSatisfied: тип null",
                 !Logic.ruleSatisfied(NetKind.WIFI, true, null, false, false, false));
 
-        check("ruleSatisfied: MOBILE + WDTT",
-                Logic.ruleSatisfied(NetKind.MOBILE, true, VpnType.WDTT, false, false, false));
+        check("ruleSatisfied: MOBILE + FreeTurn",
+                Logic.ruleSatisfied(NetKind.MOBILE, true, VpnType.FREETURN, false, false, false));
         check("ruleSatisfied: MOBILE + Tailscale",
                 !Logic.ruleSatisfied(NetKind.MOBILE, true, VpnType.TAILSCALE, false, false, false));
         check("ruleSatisfied: MOBILE без VPN",
-                !Logic.ruleSatisfied(NetKind.MOBILE, false, VpnType.WDTT, false, false, false));
+                !Logic.ruleSatisfied(NetKind.MOBILE, false, VpnType.FREETURN, false, false, false));
         check("ruleSatisfied: OTHER",
-                !Logic.ruleSatisfied(NetKind.OTHER, true, VpnType.WDTT, false, false, false));
+                !Logic.ruleSatisfied(NetKind.OTHER, true, VpnType.FREETURN, false, false, false));
         check("ruleSatisfied: NONE",
-                !Logic.ruleSatisfied(NetKind.NONE, true, VpnType.WDTT, true, false, false));
+                !Logic.ruleSatisfied(NetKind.NONE, true, VpnType.FREETURN, true, false, false));
     }
 
     // --- retryDelayMs -------------------------------------------------------
@@ -1080,31 +1080,19 @@ public final class LogicTest {
         check("retryDelayMs: потолок 30 минут", capped);
     }
 
-    // --- withinWindow -------------------------------------------------------
+    // --- canStartActivityInBackground --------------------------------------
 
-    private static void windows() {
-        final long now = 1_700_000_000_000L;
-
-        check("withinWindow: момент сейчас, окно 0",
-                Logic.withinWindow(now, now, 0L));
-        check("withinWindow: секунда назад при окне 0",
-                !Logic.withinWindow(now, now - 1L, 0L));
-        check("withinWindow: ровно на границе окна",
-                Logic.withinWindow(now, now - 60_000L, 60_000L));
-        check("withinWindow: на миллисекунду старше окна",
-                !Logic.withinWindow(now, now - 60_001L, 60_000L));
-        check("withinWindow: момент в будущем",
-                !Logic.withinWindow(now, now + 1L, 60_000L));
-        check("withinWindow: at = 0",
-                !Logic.withinWindow(now, 0L, 60_000L));
-        check("withinWindow: отрицательный at",
-                !Logic.withinWindow(now, -5L, 60_000L));
-        check("withinWindow: отрицательное окно",
-                !Logic.withinWindow(now, now, -1L));
-        check("withinWindow: отрицательное окно и старый момент",
-                !Logic.withinWindow(now, now - 1L, -1L));
-        check("withinWindow: окно Long.MAX_VALUE",
-                Logic.withinWindow(now, 1L, Long.MAX_VALUE));
+    private static void backgroundStart() {
+        check("canStartActivityInBackground: API 28 без overlay",
+                Logic.canStartActivityInBackground(false, 28));
+        check("canStartActivityInBackground: API 29 без overlay",
+                !Logic.canStartActivityInBackground(false, 29));
+        check("canStartActivityInBackground: API 29 с overlay",
+                Logic.canStartActivityInBackground(true, 29));
+        check("canStartActivityInBackground: API 35 без overlay",
+                !Logic.canStartActivityInBackground(false, 35));
+        check("canStartActivityInBackground: API 35 с overlay",
+                Logic.canStartActivityInBackground(true, 35));
     }
 
     // --- Хелперы ------------------------------------------------------------

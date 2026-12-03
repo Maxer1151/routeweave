@@ -84,7 +84,6 @@ public class MainActivity extends Activity {
 
     private Switch swAuto;
     private TextView tvMonitorState;
-    private CheckBox cbTrusted;
 
     private TextView tvCurrentSsid;
     private TextView tvSsidStatus;
@@ -96,16 +95,20 @@ public class MainActivity extends Activity {
 
     private Button btnTsOn;
     private Button btnTsOff;
-    private Button btnWdttOn;
-    private Button btnWdttOff;
+    private Button btnFreeturnOn;
+    private Button btnFreeturnOff;
     private Button btnOpenTs;
-    private Button btnOpenWdtt;
+    private Button btnOpenFreeturn;
 
     private TextView tvDiagTailscale;
-    private TextView tvDiagWdtt;
+    private TextView tvDiagFt;
+    private TextView tvDiagExternal;
+    private TextView tvDiagOverlay;
+    private TextView tvDiagVpn;
     private TextView tvDiagNotif;
     private TextView tvDiagBattery;
     private TextView tvDiagSsid;
+    private Button btnOverlay;
     private Button btnBattery;
 
     private Switch swExitManage;
@@ -148,7 +151,6 @@ public class MainActivity extends Activity {
 
         swAuto = findViewById(R.id.sw_auto);
         tvMonitorState = findViewById(R.id.tv_monitor_state);
-        cbTrusted = findViewById(R.id.cb_trusted);
 
         tvCurrentSsid = findViewById(R.id.tv_current_ssid);
         tvSsidStatus = findViewById(R.id.tv_ssid_status);
@@ -160,16 +162,20 @@ public class MainActivity extends Activity {
 
         btnTsOn = findViewById(R.id.btn_ts_on);
         btnTsOff = findViewById(R.id.btn_ts_off);
-        btnWdttOn = findViewById(R.id.btn_wdtt_on);
-        btnWdttOff = findViewById(R.id.btn_wdtt_off);
+        btnFreeturnOn = findViewById(R.id.btn_ft_on);
+        btnFreeturnOff = findViewById(R.id.btn_ft_off);
         btnOpenTs = findViewById(R.id.btn_open_ts);
-        btnOpenWdtt = findViewById(R.id.btn_open_wdtt);
+        btnOpenFreeturn = findViewById(R.id.btn_open_ft);
 
         tvDiagTailscale = findViewById(R.id.tv_diag_tailscale);
-        tvDiagWdtt = findViewById(R.id.tv_diag_wdtt);
+        tvDiagFt = findViewById(R.id.tv_diag_ft);
+        tvDiagExternal = findViewById(R.id.tv_diag_external);
+        tvDiagOverlay = findViewById(R.id.tv_diag_overlay);
+        tvDiagVpn = findViewById(R.id.tv_diag_vpn);
         tvDiagNotif = findViewById(R.id.tv_diag_notif);
         tvDiagBattery = findViewById(R.id.tv_diag_battery);
         tvDiagSsid = findViewById(R.id.tv_diag_ssid);
+        btnOverlay = findViewById(R.id.btn_overlay);
         btnBattery = findViewById(R.id.btn_battery);
 
         swExitManage = findViewById(R.id.sw_exit_manage);
@@ -192,7 +198,6 @@ public class MainActivity extends Activity {
         }
 
         swAuto.setChecked(prefs.isAutoEnabled());
-        cbTrusted.setChecked(prefs.isWdttTrusted());
         swExitManage.setChecked(prefs.isExitManageEnabled());
         cbExitAllowLan.setChecked(prefs.isExitNodeAllowLan());
         cbExitWatchdog.setChecked(prefs.isExitWatchdogEnabled());
@@ -246,7 +251,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Пользователь мог установить/удалить Tailscale или WDTT, пока экран был
+        // Пользователь мог установить/удалить Tailscale или FreeTurn, пока экран был
         // в фоне: кэш PackageManager сбрасываем и обновляем UI сразу.
         NetworkUtils.invalidateInstalledCache();
         refreshUi();
@@ -331,13 +336,6 @@ public class MainActivity extends Activity {
                     stopMonitor();
                 }
                 refreshUi();
-            }
-        });
-
-        cbTrusted.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-                prefs.setWdttTrusted(isChecked);
             }
         });
 
@@ -453,13 +451,13 @@ public class MainActivity extends Activity {
                 manualVpn(true, false);
             }
         });
-        btnWdttOn.setOnClickListener(new View.OnClickListener() {
+        btnFreeturnOn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 manualVpn(false, true);
             }
         });
-        btnWdttOff.setOnClickListener(new View.OnClickListener() {
+        btnFreeturnOff.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 manualVpn(false, false);
@@ -472,10 +470,17 @@ public class MainActivity extends Activity {
                 openPackage(NetworkUtils.PKG_TAILSCALE);
             }
         });
-        btnOpenWdtt.setOnClickListener(new View.OnClickListener() {
+        btnOpenFreeturn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openPackage(NetworkUtils.PKG_WDTT);
+                openPackage(NetworkUtils.PKG_FREETURN);
+            }
+        });
+
+        btnOverlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOverlaySettings();
             }
         });
 
@@ -731,14 +736,14 @@ public class MainActivity extends Activity {
     // --- Exit node ----------------------------------------------------------
 
     private void manualVpn(boolean tailscale, boolean connect) {
-        String pkg = tailscale ? NetworkUtils.PKG_TAILSCALE : NetworkUtils.PKG_WDTT;
+        String pkg = tailscale ? NetworkUtils.PKG_TAILSCALE : NetworkUtils.PKG_FREETURN;
         if (!NetworkUtils.isInstalled(this, pkg)) {
             toast(R.string.toast_not_installed);
             return;
         }
 
         VpnState state = NetworkUtils.detectVpn(this);
-        VpnType wanted = tailscale ? VpnType.TAILSCALE : VpnType.WDTT;
+        VpnType wanted = tailscale ? VpnType.TAILSCALE : VpnType.FREETURN;
 
         boolean started;
         if (connect) {
@@ -752,7 +757,7 @@ public class MainActivity extends Activity {
             }
             started = tailscale
                     ? VpnController.manualTailscale(this, true)
-                    : VpnController.manualWdtt(this, true);
+                    : VpnController.manualFreeturn(this, true);
         } else {
             if (!state.active || state.type != wanted) {
                 toast(R.string.toast_not_connected);
@@ -760,7 +765,7 @@ public class MainActivity extends Activity {
             }
             started = tailscale
                     ? VpnController.manualTailscale(this, false)
-                    : VpnController.manualWdtt(this, false);
+                    : VpnController.manualFreeturn(this, false);
         }
         if (!started) {
             // Контроллер занят apply или другим ручным действием: вторую команду
@@ -770,16 +775,72 @@ public class MainActivity extends Activity {
         refreshUi();
     }
 
+    /**
+     * Открывает экран клиента. Если launch intent недоступен (пакет не
+     * установлен или прошивка его скрывает), пробуем магазин, затем системные
+     * настройки приложения.
+     */
     private void openPackage(String pkg) {
-        if (!NetworkUtils.isInstalled(this, pkg)) {
-            toast(R.string.toast_not_installed);
+        if (openLaunchIntent(pkg)) {
             return;
         }
+        if (openMarket(pkg)) {
+            return;
+        }
+        openAppDetails(pkg);
+    }
+
+    private boolean openLaunchIntent(String pkg) {
         try {
-            VpnController.openApp(this, pkg);
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch == null) {
+                return false;
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(launch);
+            return true;
         } catch (Throwable t) {
-            Log.e(TAG, "openPackage failed: " + pkg, t);
-            toast(R.string.toast_open_failed);
+            Log.e(TAG, "openLaunchIntent failed: " + pkg, t);
+            return false;
+        }
+    }
+
+    private boolean openMarket(String pkg) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("market://details?id=" + pkg)));
+            return true;
+        } catch (Throwable t) {
+            Log.d(TAG, "openMarket: магазин недоступен для " + pkg, t);
+            return false;
+        }
+    }
+
+    private void openAppDetails(String pkg) {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + pkg)));
+        } catch (Throwable t) {
+            Log.e(TAG, "Не удалось открыть настройки приложения " + pkg, t);
+            toast(R.string.toast_app_settings_failed);
+        }
+    }
+
+    /** Разрешение «Поверх других приложений»: без него Android 10+ не даёт
+     *  запускать activity FreeTurn из фона. */
+    private void openOverlaySettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Throwable t) {
+            Log.e(TAG, "Не удалось открыть настройки наложения", t);
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+            } catch (Throwable t2) {
+                Log.e(TAG, "Общие настройки наложения недоступны", t2);
+                toast(R.string.toast_overlay_settings_failed);
+            }
         }
     }
 
@@ -888,7 +949,9 @@ public class MainActivity extends Activity {
         final boolean backgroundLocation;
         final boolean notificationsEnabled;
         final boolean tsInstalled;
-        final boolean wdttInstalled;
+        final boolean ftInstalled;
+        final boolean ftExternalEnabled;
+        final boolean overlayGranted;
         final boolean exitActive;
         final boolean monitorRunning;
         final boolean applying;
@@ -897,8 +960,9 @@ public class MainActivity extends Activity {
         UiSnapshot(NetKind kind, VpnState vpn, NetworkUtils.WifiAccess access,
                    boolean ssidPermission, boolean locationEnabled,
                    boolean backgroundLocation, boolean notificationsEnabled,
-                   boolean tsInstalled, boolean wdttInstalled, boolean exitActive,
-                   boolean monitorRunning, boolean applying, boolean batteryOptimized) {
+                   boolean tsInstalled, boolean ftInstalled, boolean ftExternalEnabled,
+                   boolean overlayGranted, boolean exitActive, boolean monitorRunning,
+                   boolean applying, boolean batteryOptimized) {
             this.kind = kind;
             this.vpn = vpn;
             this.access = access;
@@ -907,7 +971,9 @@ public class MainActivity extends Activity {
             this.backgroundLocation = backgroundLocation;
             this.notificationsEnabled = notificationsEnabled;
             this.tsInstalled = tsInstalled;
-            this.wdttInstalled = wdttInstalled;
+            this.ftInstalled = ftInstalled;
+            this.ftExternalEnabled = ftExternalEnabled;
+            this.overlayGranted = overlayGranted;
             this.exitActive = exitActive;
             this.monitorRunning = monitorRunning;
             this.applying = applying;
@@ -927,13 +993,21 @@ public class MainActivity extends Activity {
         boolean notificationsEnabled = postNotificationsGranted()
                 && Notifications.alertsEnabled(this);
         boolean tsInstalled = NetworkUtils.isInstalled(this, NetworkUtils.PKG_TAILSCALE);
-        boolean wdttInstalled = NetworkUtils.isInstalled(this, NetworkUtils.PKG_WDTT);
+        boolean ftInstalled = NetworkUtils.isInstalled(this, NetworkUtils.PKG_FREETURN);
+        boolean ftExternalEnabled = ftInstalled
+                && VpnController.isFreeturnExternalControlEnabled(this);
+        boolean overlayGranted;
+        try {
+            overlayGranted = Settings.canDrawOverlays(this);
+        } catch (Throwable t) {
+            overlayGranted = false;
+        }
         boolean exitActive = tsInstalled && vpn.active && vpn.type == VpnType.TAILSCALE
                 && ExitNodeController.isExitNodeActive(this);
         return new UiSnapshot(kind, vpn, access, ssidPermission, locationEnabled,
-                backgroundLocation, notificationsEnabled, tsInstalled, wdttInstalled,
-                exitActive, MonitorService.isRunning(), VpnController.isApplying(),
-                NetworkUtils.isBatteryOptimized(this));
+                backgroundLocation, notificationsEnabled, tsInstalled, ftInstalled,
+                ftExternalEnabled, overlayGranted, exitActive, MonitorService.isRunning(),
+                VpnController.isApplying(), NetworkUtils.isBatteryOptimized(this));
     }
 
     private void refreshUi() {
@@ -948,9 +1022,6 @@ public class MainActivity extends Activity {
 
         if (swAuto.isChecked() != prefs.isAutoEnabled()) {
             swAuto.setChecked(prefs.isAutoEnabled());
-        }
-        if (cbTrusted.isChecked() != prefs.isWdttTrusted()) {
-            cbTrusted.setChecked(prefs.isWdttTrusted());
         }
         if (swExitManage.isChecked() != prefs.isExitManageEnabled()) {
             swExitManage.setChecked(prefs.isExitManageEnabled());
@@ -973,12 +1044,13 @@ public class MainActivity extends Activity {
                 && snapshot.tsInstalled);
         btnTsOff.setEnabled(!snapshot.applying && snapshot.vpn.active
                 && snapshot.vpn.type == VpnType.TAILSCALE);
-        btnWdttOn.setEnabled(!snapshot.applying && !snapshot.vpn.active
-                && snapshot.wdttInstalled);
-        btnWdttOff.setEnabled(!snapshot.applying && snapshot.vpn.active
-                && snapshot.vpn.type == VpnType.WDTT);
+        btnFreeturnOn.setEnabled(!snapshot.applying && !snapshot.vpn.active
+                && snapshot.ftInstalled);
+        btnFreeturnOff.setEnabled(!snapshot.applying && snapshot.vpn.active
+                && snapshot.vpn.type == VpnType.FREETURN);
         btnOpenTs.setEnabled(snapshot.tsInstalled);
-        btnOpenWdtt.setEnabled(snapshot.wdttInstalled);
+        // Если FreeTurn не установлен, кнопка открывает магазин или настройки.
+        btnOpenFreeturn.setEnabled(true);
         btnApply.setEnabled(!snapshot.applying);
         setTextIfChanged(btnApply, snapshot.applying
                 ? R.string.btn_applying : R.string.btn_apply);
@@ -1009,8 +1081,37 @@ public class MainActivity extends Activity {
         setDiag(tvDiagTailscale, snapshot.tsInstalled,
                 snapshot.tsInstalled ? R.string.diag_installed : R.string.diag_not_installed);
 
-        setDiag(tvDiagWdtt, snapshot.wdttInstalled,
-                snapshot.wdttInstalled ? R.string.diag_installed : R.string.diag_not_installed);
+        setDiag(tvDiagFt, snapshot.ftInstalled,
+                snapshot.ftInstalled ? R.string.diag_installed : R.string.diag_not_installed);
+
+        if (!snapshot.ftInstalled) {
+            setDiag(tvDiagExternal, false, R.string.diag_not_installed);
+        } else {
+            setDiag(tvDiagExternal, snapshot.ftExternalEnabled,
+                    snapshot.ftExternalEnabled
+                            ? R.string.diag_enabled : R.string.diag_disabled);
+        }
+
+        setDiag(tvDiagOverlay, snapshot.overlayGranted,
+                snapshot.overlayGranted
+                        ? R.string.diag_allowed : R.string.diag_denied);
+
+        if (snapshot.vpn.active) {
+            setTextIfChanged(tvDiagVpn, NetworkUtils.vpnLabel(snapshot.vpn));
+            setTextColorIfChanged(tvDiagVpn, snapshot.vpn.type == VpnType.OTHER
+                    ? R.color.colorRed : R.color.colorGreen);
+        } else {
+            setTextIfChanged(tvDiagVpn, R.string.diag_vpn_none);
+            setTextColorIfChanged(tvDiagVpn, R.color.colorMuted);
+        }
+
+        if (snapshot.overlayGranted) {
+            setTextIfChanged(btnOverlay, R.string.btn_overlay_granted);
+            btnOverlay.setEnabled(false);
+        } else {
+            setTextIfChanged(btnOverlay, R.string.btn_overlay_permission);
+            btnOverlay.setEnabled(true);
+        }
 
         setDiag(tvDiagNotif, snapshot.notificationsEnabled,
                 snapshot.notificationsEnabled
@@ -1066,7 +1167,7 @@ public class MainActivity extends Activity {
         setTextIfChanged(tvHeroRule, StatusText.desiredRule(this, kind, access));
         setTextIfChanged(tvHeroLast, StatusText.lastLine(this));
 
-        if (vpn.active && (vpn.type == VpnType.TAILSCALE || vpn.type == VpnType.WDTT)) {
+        if (vpn.active && (vpn.type == VpnType.TAILSCALE || vpn.type == VpnType.FREETURN)) {
             setTextColorIfChanged(tvHeroVpn, R.color.colorGreen);
         } else if (vpn.active) {
             setTextColorIfChanged(tvHeroVpn, R.color.colorRed);

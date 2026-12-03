@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
-# Routeweave: лёгкий монитор WDTT.
+# Routeweave: лёгкий монитор FreeTurn.
 #
-# Раз в минуту пишет одну строку в /var/log/routeweave/wdtt-health.log:
-# счётчики wdtt0, дельты за минуту, число событий клиентов WDTT в логе
-# tg-ws-proxy и состояние сервисов. Без journalctl и чтения больших файлов:
-# только /proc/net/dev, /sys/class/net, `docker logs --since 2m --tail 5000`
-# и `systemctl is-active`. При превышении MAX_BYTES файл укорачивается.
+# Раз в минуту пишет одну строку в /var/log/routeweave/freeturn-health.log:
+# счётчики ft-wg0, дельты за минуту, число пиров WireGuard с недавним
+# handshake, число событий клиентов FreeTurn в логе tg-ws-proxy и состояние
+# сервисов. Без journalctl и чтения больших файлов: только /proc/net/dev,
+# /sys/class/net, `wg show ... dump`, `docker logs --since 2m --tail 5000` и
+# `systemctl is-active`. При превышении MAX_BYTES файл укорачивается.
 set -Eeuo pipefail
 
 ETC="${ROUTEWEAVE_ETC:-/etc/routeweave}"
-IFACE="${WDTT_IFACE:-wdtt0}"
-NET_DEV="${WDTT_NET_DEV:-/proc/net/dev}"
-LOG="${WDTT_HEALTH_LOG:-/var/log/routeweave/wdtt-health.log}"
+IFACE="${FT_IFACE:-ft-wg0}"
+NET_DEV="${FT_NET_DEV:-/proc/net/dev}"
+LOG="${FT_HEALTH_LOG:-/var/log/routeweave/freeturn-health.log}"
 CONTAINER="${TGWS_CONTAINER:-routeweave-tgwsproxy}"
-MAX_BYTES="${WDTT_HEALTH_MAX_BYTES:-4194304}"   # 4 MiB
-KEEP_LINES="${WDTT_HEALTH_KEEP_LINES:-12000}"   # ~8 суток по минуте
+MAX_BYTES="${FT_HEALTH_MAX_BYTES:-4194304}"   # 4 MiB
+KEEP_LINES="${FT_HEALTH_KEEP_LINES:-12000}"   # ~8 суток по минуте
 
 env_get() { # env_get <KEY> [default] — построчно, без source
   local key=${1-} def=${2-} line val
@@ -79,6 +80,26 @@ if [ -n "$prev_tx" ]; then
   if [ "$tx" -ge "$prev_tx" ]; then tx_d=$((tx - prev_tx)); else reset=1; fi
 fi
 
+# Пиры WireGuard: всего и с handshake моложе 120 секунд. `wg show dump`
+# печатает по строке на пира; пятое поле — epoch последнего handshake
+# (0 = handshake ещё не было).
+wg_peers=0; wg_peers_2m=0
+if command -v wg >/dev/null 2>&1; then
+  wg_now=$(date +%s)
+  wg_dump=$(wg show "$IFACE" dump 2>/dev/null || true)
+  if [ -n "$wg_dump" ]; then
+    read -r wg_peers wg_peers_2m < <(
+      printf '%s\n' "$wg_dump" | awk -v now="$wg_now" '
+        NR > 1 && NF >= 5 {
+          peers++
+          if ($5 ~ /^[0-9]+$/ && now - $5 <= 120) recent++
+        }
+        END { printf "%d %d\n", peers + 0, recent + 0 }
+      '
+    )
+  fi
+fi
+
 tgws=down; sess=0; peers=0; err_2m=0
 if command -v docker >/dev/null 2>&1; then
   running=$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)
@@ -100,10 +121,10 @@ if command -v docker >/dev/null 2>&1; then
 fi
 peers=${peers//[[:space:]]/}
 
-wdtt=unknown
+ft=unknown
 if command -v systemctl >/dev/null 2>&1; then
-  wdtt=$(systemctl is-active wdtt 2>/dev/null || true)
-  [ -n "$wdtt" ] || wdtt=unknown
+  ft=$(systemctl is-active free-turn-proxy 2>/dev/null || true)
+  [ -n "$ft" ] || ft=unknown
 fi
 
 log_dir=$(dirname "$LOG")
@@ -127,6 +148,6 @@ if [ -f "$LOG" ]; then
   fi
 fi
 
-printf '%s iface=%s state=%s rx_b=%s tx_b=%s rx_p=%s tx_p=%s rx_d=%s tx_d=%s reset=%s wdtt=%s tgws=%s sess_2m=%s peers_2m=%s err_2m=%s\n' \
+printf '%s iface=%s state=%s rx_b=%s tx_b=%s rx_p=%s tx_p=%s rx_d=%s tx_d=%s reset=%s ft=%s wg_peers=%s wg_peers_2m=%s tgws=%s sess_2m=%s peers_2m=%s err_2m=%s\n' \
   "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$IFACE" "$state" "$rx" "$tx" "$rxp" "$txp" \
-  "$rx_d" "$tx_d" "$reset" "$wdtt" "$tgws" "$sess" "$peers" "$err_2m" >> "$LOG"
+  "$rx_d" "$tx_d" "$reset" "$ft" "$wg_peers" "$wg_peers_2m" "$tgws" "$sess" "$peers" "$err_2m" >> "$LOG"

@@ -5,7 +5,7 @@
 > обычно.
 
 Сервер Routeweave может быть exit node для tailnet: клиенты отправляют весь
-интернет-трафик на шлюз, а он разводит его по тем же правилам, что LAN и WDTT.
+интернет-трафик на шлюз, а он разводит его по тем же правилам, что LAN и FreeTurn.
 Режимов два: `policy` (по умолчанию) — трафик проходит через mihomo TUN и
 получает geo/DPI-политику; `nat` — прямой MASQUERADE в WAN без mihomo
 (быстрее, но без политики).
@@ -28,8 +28,8 @@
 - Пакеты с источником из `100.64.0.0/10`, пришедшие не с `tailscale0`,
   дропаются в `ROUTEWEAVE-FWD`: это CGNAT-спуфинг.
 
-Порядок приоритетов `ip rule`: 8990 — WDTT, 8991 — tailnet, 8992 — NAT-режим
-tailnet, 8993 — WAN, 9001/9002 — mihomo.
+Порядок приоритетов `ip rule`: 8990 — FreeTurn (legacy WDTT), 8991 — tailnet,
+8992 — NAT-режим tailnet, 8993 — WAN, 9001/9002 — mihomo.
 
 ### Режим exit node: policy и nat
 
@@ -61,8 +61,8 @@ tailnet, 8993 — WAN, 9001/9002 — mihomo.
 
 Почему такие метка и приоритет: `0x100000` свободна (`0x40000` — tailscale
 subnet-route, `0x80000` — zapret, `0x200000` — `WAN_INGRESS_MARK` по
-умолчанию), `8992` свободен (`8990` — WDTT, `8991` — tailnet, `8993` — WAN,
-`9001/9002` — mihomo).
+умолчанию), `8992` свободен (`8990` — FreeTurn/legacy WDTT, `8991` — tailnet,
+`8993` — WAN, `9001/9002` — mihomo).
 
 ## 2. Требования и что не нужно делать
 
@@ -359,16 +359,17 @@ DoH в браузерах (Chrome, Edge, Firefox) и **Private DNS** на Androi
   `MIHOMO_ALLOW_LAN=yes`; по умолчанию mixed-port слушает localhost).
 
 Порты те же, что у LAN. Вход на шлюз ограничивает цепочка `ROUTEWEAVE-IN`:
-перечисленные порты открыты из `tailscale0`, `100.64.0.0/10`, `wdtt0`,
-`WG_SUBNET`, а для LAN — только правилом с двумя условиями: `LAN_IFACE` и
-приватный `LAN_CIDR` (см. ниже). При активном ufw `install.sh` добавляет:
+перечисленные порты открыты из `tailscale0`, `100.64.0.0/10`, `ft-wg0`
+(legacy `wdtt0`), `WG_SUBNET`, а для LAN — только правилом с двумя
+условиями: `LAN_IFACE` и приватный `LAN_CIDR` (см. ниже). При активном ufw
+`install.sh` добавляет:
 
 - `ufw route allow in on tailscale0` и `ufw route allow out on tailscale0`;
 - `ufw allow 41641/udp` — прямые соединения Tailscale;
 - `ufw insert 1 deny in on LAN_IFACE from 100.64.0.0/10` — защита от
   CGNAT-спуфинга из LAN;
 - разрешения с `100.64.0.0/10` на `53/tcp+udp`, `7890`, `PANEL_PORT`, `9090`
-  (и `1443` при `INSTALL_TGWS=yes`) — тот же набор, что у LAN/WDTT;
+  (и `1443` при `INSTALL_TGWS=yes`) — тот же набор, что у LAN/FreeTurn;
 - `ufw route allow in on LAN_IFACE` и `ufw allow from LAN_CIDR` — только если
   `LAN_CIDR` приватный (RFC1918). Для пустого или публичного CIDR эти правила
   не добавляются, а установщик предупреждает.
@@ -391,7 +392,7 @@ DoH в браузерах (Chrome, Edge, Firefox) и **Private DNS** на Androi
   tailscale-адресу недоступен.
 
 Если LAN-интерфейса с приватной подсетью нет (VPS), сервисы остаются доступны
-через tailscale/WDTT/SSH-туннель; `doctor` в этом случае даёт WARN, а не FAIL.
+через tailscale/FreeTurn/SSH-туннель; `doctor` в этом случае даёт WARN, а не FAIL.
 
 Если Tailscale установлен после Routeweave, повторите установщик:
 `sudo env INSTALL_TAILSCALE=yes bash install.sh` (поставит и настроит) или

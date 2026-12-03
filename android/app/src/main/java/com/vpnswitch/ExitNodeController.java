@@ -1025,7 +1025,7 @@ public final class ExitNodeController {
 
     /**
      * Нейтральный/успешный итог exit node: прошлую ошибку очищаем только если
-     * она относилась к exit node, чтобы не погасить unrelated-ошибку WDTT.
+     * она относилась к exit node, чтобы не погасить unrelated-ошибку FreeTurn.
      */
     private static void recordExitNodeOutcome(Context context, Prefs prefs, String status) {
         if (Notifications.ERROR_SOURCE_EXIT_NODE.equals(prefs.getErrorSource())) {

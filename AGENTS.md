@@ -6,22 +6,22 @@
 
 | Путь | Что это |
 |---|---|
-| `install.sh` | Установка и идемпотентный апдейт: пакеты, юниты, `.env`, firewall, опциональные компоненты. Запиненные версии mihomo/zashboard/WDTT и их sha256, коммит zapret. |
+| `install.sh` | Установка и идемпотентный апдейт: пакеты, юниты, `.env`, firewall, опциональные компоненты. Запиненные версии mihomo/zashboard/FreeTurn и их sha256, коммит zapret. FreeTurn ставится только при `INSTALL_FREETURN=yes`; `INSTALL_WDTT` — устаревший алиас. |
 | `uninstall.sh` | Удаление с `--purge`/`--dry-run`; удаляет только свои файлы (маркер владения `owned` и бэкапы). |
-| `templates/` | `mihomo.service`, `routeweave-panel.service`, `routeweave-firewall.service`, `zapret-nfqws.service`, `routeweave-lists-update.{service,timer}`, `routeweave-guard.{sh,service,timer}`, `routeweave-wdtt-health.{sh,service,timer}`, `routeweave-diag-dump.sh`; `fw-base.sh`, `fw-wan.sh`, `fw-nfq.sh`, `fw-tailscale.sh`, `nfqws-launch.sh`, `render_mihomo.py`, `routeweave-update-lists.sh`, `routeweave-tailscale-state.sh`, `routeweave-tgws-state.sh`, `routeweave-tgws-restart.sh`, `zapret.conf.tpl`. |
+| `templates/` | `mihomo.service`, `routeweave-panel.service`, `routeweave-firewall.service`, `zapret-nfqws.service`, `routeweave-lists-update.{service,timer}`, `routeweave-guard.{sh,service,timer}`, `routeweave-freeturn-health.{sh,service,timer}`, `routeweave-diag-dump.sh`, `docker-10-vpn.conf`; `fw-base.sh`, `fw-wan.sh`, `fw-nfq.sh`, `fw-tailscale.sh`, `nfqws-launch.sh`, `render_mihomo.py`, `routeweave-update-lists.sh`, `routeweave-tailscale-state.sh`, `routeweave-tgws-state.sh`, `routeweave-tgws-restart.sh`, `routeweave-zapret-apply.sh`, `routeweave-zapret-profile-set.sh`, `zapret.conf.tpl`. |
 | `panel/` | FastAPI-панель: `app.py`, `static/` (HTML/CSS/JS без inline), `requirements.txt` с точными пинами. Один воркер, состояние в памяти. |
 | `lists/` | Исходные custom-списки; `geo.txt`/`ru-direct.txt` — генерируемые, руками не правятся. |
-| `tests/` | pytest: статические проверки, юнит-тесты и netns-тесты firewall под root. |
+| `tests/` | pytest: статические проверки, юнит-тесты и netns-тесты firewall под root; FreeTurn — `test_install_freeturn.py`, `test_freeturn_health.py`. |
 | `tools/check_no_skips.py` | Превращает любой `SKIPPED` в отчёте pytest в падение job'а. |
-| `docs/` | `tailscale-exit-node.md`, `cf-worker-tg.md` — подробные пользовательские руководства. |
+| `docs/` | `tailscale-exit-node.md`, `cf-worker-tg.md`, `freeturn-migration.md` — подробные пользовательские руководства. |
 | `docker-compose.yml` | tg-ws-proxy: образ по digest, `read_only`, `cap_drop: ALL`, лимиты; порт только на `SERVER_IP`. |
-| `docker-compose.wdtt.yml` | override для хостов с `wdtt0`: второй bind `1443` на адрес WDTT; `install.sh` подключает его только при существующем интерфейсе и пишет drop-in `docker.service.d/10-wdtt.conf` (`After=wdtt.service`). |
+| `docker-compose.vpn.yml` | override для хостов с `ft-wg0`: второй bind `1443` на `10.66.66.1` (`VPN_SERVER_IP`); `install.sh` подключает его при существующем `ft-wg0` и пишет drop-in `docker.service.d/10-vpn.conf` (`After=wg-quick@ft-wg0.service`, для отката — `wdtt.service`). Legacy `wdtt0` подхватывается, если `ft-wg0` нет. |
 | `Makefile`, `pytest.ini` | Цели `lint`/`test`/`all`; объявление маркера `privileged`. |
 | `.github/workflows/ci.yml` | Job'ы `lint`, `test`, `netns`, `compose`. |
 
 ## Как устроен шлюз
 
-Пакет из LAN (`LAN_IFACE`), с `wdtt0` или `tailscale0` попадает в
+Пакет из LAN (`LAN_IFACE`), с `ft-wg0` (legacy `wdtt0`) или `tailscale0` попадает в
 `ROUTEWEAVE-FWD` и дальше в TUN mihomo. DNS обслуживает fake-ip листенер
 mihomo на `:53`: клиент получает `198.18.x.x`, запрос уходит в mihomo, а
 соединение маршрутизируется по доменному правилу:
@@ -35,7 +35,7 @@ Policy-routing (`ip rule`, приоритеты по возрастанию):
 
 | Приоритет | Назначение |
 |---|---|
-| 8990 | `to WG_SUBNET lookup main` — ответы клиентам WDTT |
+| 8990 | `to WG_SUBNET lookup main` — ответы клиентам FreeTurn (legacy WDTT) |
 | 8991 | `to TS_SUBNET lookup main` — ответы tailnet-клиентам |
 | 8992 | `fwmark 0x100000` → `main` — NAT-режим exit node Tailscale |
 | 8993 | `fwmark WAN_INGRESS_MARK` → `main` — ответы сервисов, опубликованных в WAN |
@@ -48,6 +48,52 @@ Policy-routing (`ip rule`, приоритеты по возрастанию):
 Конфиг mihomo не пишется руками: `.env` → `templates/render_mihomo.py` →
 `/etc/routeweave/config.yaml`. Меняете поведение — правьте генератор и `.env`,
 а не сгенерированный файл.
+
+### FreeTurn и Android
+
+- **Сервер.** FreeTurn v5.0.0 ставится только при `INSTALL_FREETURN=yes` и
+  только systemd-методом: `ft-wg0` под `wg-quick@ft-wg0.service`,
+  `free-turn-proxy.service`, каталог `/opt/free-turn-proxy`, CLI
+  `/usr/local/bin/freeturn`. Внешний вход — `56000/udp`; внутренний
+  WireGuard — `51820/udp`, backend ходит на `127.0.0.1:51820`. `ft-wg0`
+  слушает `51820` на всех интерфейсах, но Routeweave не открывает его и не
+  добавляет в `WAN_PORTS`.
+- **Пины и ключ.** `install.sh` скачивает `install.sh` и
+  `server-linux-{amd64,arm64}` с закреплённого релиза и сверяет sha256;
+  `--allow-unverified` проверку FreeTurn не отключает. Ключ обфускации —
+  `/etc/routeweave/freeturn.env` (`0600 root:root`, `FT_OBF_KEY`); копии
+  лежат в `/opt/free-turn-proxy/install.conf` и
+  `/opt/free-turn-proxy/run.env`.
+- **Санитайз WG.** После `freeturn apply` установщик останавливает
+  `wg-quick@ft-wg0`, удаляет из `/etc/wireguard/ft-wg0.conf` строки
+  `PostUp`/`PostDown` с `MASQUERADE`/`FORWARD` (строки с `TCPMSS` остаются)
+  и поднимает интерфейс заново. NAT и forwarding делает `fw-base.sh`, а не
+  `wg-quick`; не возвращайте эти строки вручную.
+- **Маршрутизация.** `WG_SUBNET` (`10.66.66.0/24`) получает `ip rule`
+  priority 8990; `ft-wg0` входит в доверенные зоны `ROUTEWEAVE-IN` и
+  `ROUTEWEAVE-FWD`, обратный путь — `-i Meta -o ft-wg0 RELATED,ESTABLISHED`.
+  `56000/udp` пробрасывается на роутере; при активном ufw установщик
+  открывает его сам.
+- **tg-ws-proxy.** `docker-compose.vpn.yml` добавляет bind `1443` на
+  `VPN_SERVER_IP` (по умолчанию `10.66.66.1`), `install.sh` подключает
+  override при существующем `ft-wg0` и пишет drop-in
+  `docker.service.d/10-vpn.conf` с `After=wg-quick@ft-wg0.service`.
+- **Health.** `routeweave-freeturn-health.{sh,service,timer}` раз в минуту
+  пишет `/var/log/routeweave/freeturn-health.log` с `ft=`, `wg_peers=` и
+  `wg_peers_2m=`; таймер включается только при наличии `ft-wg0` или
+  `free-turn-proxy.service`.
+- **Панель.** Сервис называется `free-turn-proxy`, версия читается из
+  `/opt/free-turn-proxy/version` (`freeturn_version`), подписи — FreeTurn.
+- **Android.** «VPN Авто» 1.4 управляет пакетом `com.freeturn.app` через
+  activity-alias `com.freeturn.app.service.ProxyShortcutActivity` и actions
+  `com.freeturn.app.START_PROXY`/`STOP_PROXY`. В FreeTurn должно быть
+  включено «Внешнее управление»; для фонового запуска нужно
+  `SYSTEM_ALERT_WINDOW`, иначе показывается уведомление-фолбэк.
+- **Legacy.** `INSTALL_WDTT` — устаревший алиас `INSTALL_FREETURN`.
+  При установке FreeTurn (`INSTALL_FREETURN=yes`) установщик выключает
+  `wdtt.service`, но сохраняет `/etc/wdtt`, `/usr/local/bin/wdtt-server` и
+  `wdtt.service` для отката; `wdtt0` поддерживается в firewall и
+  `vpn_ipv4()` как legacy.
 
 ## Инварианты безопасности (не ломать)
 
@@ -62,7 +108,8 @@ Policy-routing (`ip rule`, приоритеты по возрастанию):
    Отдельный `.env.tgws` обновляется построчно только по управляемым ключам
    (`TG_SECRET`, `BASE_DOMAIN`, `TG_CF_WORKER_DOMAIN`, `TG_PINNED_UPSTREAM`);
    ручной тюнинг прокси и комментарии сохраняются (`env_set_line`/
-   `env_del_line`). Проверка: `tests/test_install_wdtt.py`.
+   `env_del_line`). Проверки: `tests/test_install_tgws.py`,
+   `tests/test_install_freeturn.py`.
 3. **CSRF fail-closed.** Нужен совпадающий `Origin`/`Referer` либо
    `Sec-Fetch-Site: same-origin|none`; без браузерных заголовков —
    `X-Requested-With: Routeweave`. Неизвестный `Host` → `421`, превышение
@@ -81,10 +128,10 @@ Policy-routing (`ip rule`, приоритеты по возрастанию):
    `0x80000`, `0x100000`; `WAN_INGRESS_RULE_PRIO=8993`; `0x40000` и
    приоритеты 8990–8992/9000–9002 запрещены. Проверки:
    `tests/test_wan_ingress.py`, `tests/test_tailscale_nat.py`.
-7. **Supply chain.** Версии mihomo/zashboard/WDTT и sha256 — в git; zapret из
-   закреплённого коммита, образ tgws по digest. `--allow-unverified` — только
-   для отладки и не отключает проверку коммита zapret. Проверка:
-   `tests/test_supply_chain.py`.
+7. **Supply chain.** Версии mihomo/zashboard/FreeTurn и sha256 — в git; zapret
+   из закреплённого коммита, образ tgws по digest. `--allow-unverified` —
+   только для отладки; проверку FreeTurn и коммита zapret он не отключает.
+   Проверки: `tests/test_supply_chain.py`, `tests/test_install_freeturn.py`.
 8. **Юнит панели.** `NoNewPrivileges=no` осознанно (нужен setuid-`sudo`) при
    минимальном `CapabilityBoundingSet`; `sudo -n` по allowlist без wildcard.
    Секреты не печатаются: `PANEL_PASS` выводится только когда stdout — TTY.
@@ -112,16 +159,18 @@ Policy-routing (`ip rule`, приоритеты по возрастанию):
    Снимок диагностики (`routeweave-diag-dump.sh`, `sudo -n` из панели) пишет
    только в `/var/log/routeweave` и не содержит `.env`/`config.yaml`.
    Проверки: `tests/test_guard.py`, `tests/test_diag_dump.py`.
-10. **Монитор WDTT только наблюдает.** `routeweave-wdtt-health.sh` читает
-   `/proc/net/dev`, `/sys/class/net`, `docker inspect`/`docker logs` и
-   `systemctl is-active`; сервисы не запускает и не перезапускает, ничего не
-   чинит. Пишет одну строку в минуту в `/var/log/routeweave/wdtt-health.log`,
-   не читает journal и укорачивает файл по размеру (4 MiB, ~12000 строк).
-   Юнит работает от root, но с `NoNewPrivileges=yes`, `ProtectSystem=strict`,
-   пустым `CapabilityBoundingSet` и записью только в `/var/log/routeweave`.
-   Таймер включается лишь при наличии `wdtt0` или `wdtt.service`; в жёсткий
-   цикл обязательных юнитов установщика он не входит. Проверка:
-   `tests/test_wdtt_health.py`.
+10. **Монитор FreeTurn только наблюдает.** `routeweave-freeturn-health.sh`
+   читает `/proc/net/dev`, `/sys/class/net`, `wg show ... dump`,
+   `docker inspect`/`docker logs` и `systemctl is-active`; сервисы не
+   запускает и не перезапускает, ничего не чинит. Пишет одну строку в минуту
+   в `/var/log/routeweave/freeturn-health.log` с полями `iface`, `rx_b`/`tx_b`,
+   `rx_d`/`tx_d`, `ft=`, `wg_peers=`, `wg_peers_2m=`, `sess_2m=`/`peers_2m=`;
+   journal не читает и укорачивает файл по размеру (4 MiB, ~12000 строк).
+   Юнит работает от root с `NoNewPrivileges=yes`, `ProtectSystem=strict`,
+   `PrivateTmp=yes` и записью только в `/var/log/routeweave`. Таймер
+   включается лишь при наличии `ft-wg0` или `free-turn-proxy.service`; в
+   жёсткий цикл обязательных юнитов установщика он не входит. Проверка:
+   `tests/test_freeturn_health.py`.
 
 ## Тесты
 

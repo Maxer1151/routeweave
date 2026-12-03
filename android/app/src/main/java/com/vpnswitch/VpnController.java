@@ -1,8 +1,12 @@
 package com.vpnswitch;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 
 import java.util.concurrent.ExecutorService;
@@ -13,7 +17,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Вся логика переключения VPN.
  *
  * Чужой VpnService нельзя запустить напрямую, поэтому используются штатные
- * broadcast-точки управления: IPNReceiver у Tailscale и VpnWidgetProvider у WDTT Plus.
+ * точки управления: broadcast IPNReceiver у Tailscale и activity-alias
+ * ProxyShortcutActivity у FreeTurn. У FreeTurn нет toggle: START и STOP —
+ * разные явные intent'ы, а START обязан поднять activity, чтобы показать
+ * системный диалог согласия на VPN.
  */
 public final class VpnController {
 
@@ -21,7 +28,11 @@ public final class VpnController {
 
     private static final String ACTION_TS_CONNECT = "com.tailscale.ipn.CONNECT_VPN";
     private static final String ACTION_TS_DISCONNECT = "com.tailscale.ipn.DISCONNECT_VPN";
-    private static final String ACTION_WDTT_TOGGLE = "com.wdtt.plus.ACTION_WIDGET_TOGGLE";
+
+    static final String ACTION_FT_START = "com.freeturn.app.START_PROXY";
+    private static final String ACTION_FT_STOP = "com.freeturn.app.STOP_PROXY";
+    private static final String FT_ENTRY_CLASS =
+            "com.freeturn.app.service.ProxyShortcutActivity";
 
     private static final long POLL_INTERVAL_MS = 350L;
 
@@ -121,9 +132,9 @@ public final class VpnController {
         return manualVpn(context, VpnType.TAILSCALE, connect);
     }
 
-    /** Ручное включение/выключение WDTT Plus в общей очереди с applyAsync. */
-    public static boolean manualWdtt(Context context, boolean connect) {
-        return manualVpn(context, VpnType.WDTT, connect);
+    /** Ручное включение/выключение FreeTurn в общей очереди с applyAsync. */
+    public static boolean manualFreeturn(Context context, boolean connect) {
+        return manualVpn(context, VpnType.FREETURN, connect);
     }
 
     /**
@@ -172,7 +183,11 @@ public final class VpnController {
                 Log.i(TAG, "manualVpn: VPN уже активен, команда не отправлена");
                 return;
             }
-            start(app, type);
+            if (!start(app, type)) {
+                // start() уже записал причину: нет пакета, выключено внешнее
+                // управление или показано уведомление для фонового запуска.
+                return;
+            }
             waitUntil(new Condition() {
                 @Override
                 public boolean isTrue() {
@@ -180,11 +195,6 @@ public final class VpnController {
                     return current.active && current.type == type;
                 }
             }, 15000L);
-            VpnState after = NetworkUtils.detectVpn(app);
-            if (type == VpnType.WDTT && after.active && after.type == VpnType.WDTT) {
-                // Пауза снимается только по подтверждённому WDTT (см. D8).
-                new Prefs(app).setWdttPausedOnWifi(false);
-            }
             if (type == VpnType.TAILSCALE) {
                 // Подключение могло снять pending exit node или включить правило.
                 ExitNodeController.tickAsync(app);
@@ -196,29 +206,18 @@ public final class VpnController {
             Log.i(TAG, "manualVpn: VPN не активен, команда не отправлена");
             return;
         }
-        stop(app, type);
-        waitUntil(new Condition() {
+        if (!stop(app, type)) {
+            return;
+        }
+        boolean stopped = waitUntil(new Condition() {
             @Override
             public boolean isTrue() {
                 return NetworkUtils.detectVpn(app).type != type;
             }
         }, 8000L);
-    }
-
-    public static void openApp(Context context, String pkg) {
-        if (context == null || pkg == null) {
-            return;
-        }
-        try {
-            Intent launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
-            if (launch == null) {
-                Log.i(TAG, "openApp: нет launch intent для " + pkg);
-                return;
-            }
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(launch);
-        } catch (Throwable t) {
-            Log.e(TAG, "openApp failed: " + pkg, t);
+        if (!stopped && type == VpnType.FREETURN) {
+            fail(app, "Не удалось отключить FreeTurn. Разрешите «Поверх других"
+                    + " приложений», чтобы управлять им из фона.", NetworkUtils.PKG_FREETURN);
         }
     }
 
@@ -248,7 +247,7 @@ public final class VpnController {
         }
 
         // Wi-Fi: доверенная пара SSID+BSSID выключает VPN, незнакомая — Tailscale.
-        // Мобильная сеть: WDTT Plus. UNBOUND/MISMATCH обрабатываются как
+        // Мобильная сеть: FreeTurn. UNBOUND/MISMATCH обрабатываются как
         // незнакомая Wi-Fi: VPN не отключается, нужен Tailscale + exit node.
         NetworkUtils.WifiAccess access = kind == NetKind.WIFI
                 ? NetworkUtils.currentWifiAccess(context) : null;
@@ -270,15 +269,6 @@ public final class VpnController {
         }
 
         VpnState state = NetworkUtils.detectVpn(context);
-        // WDTT работает, значит он не в паузе на доверенной Wi-Fi.
-        if (state.active && state.type == VpnType.WDTT) {
-            prefs.setWdttPausedOnWifi(false);
-            if (kind == NetKind.WIFI && prefs.isWdttTrusted()) {
-                // Запоминаем, что WDTT был активен на Wi-Fi: если он уйдёт в
-                // авто-паузу раньше callback'а, уход всё равно будет распознан.
-                prefs.setWdttActiveOnWifi(true);
-            }
-        }
 
         if (target != VpnType.NONE) {
             String targetPkg = packageOf(target);
@@ -289,16 +279,16 @@ public final class VpnController {
         }
 
         if (target == VpnType.NONE) {
-            applyTrustedWifi(context, prefs, state, access);
+            applyTrustedWifi(context, state, access);
         } else if (target == VpnType.TAILSCALE) {
-            applyUntrustedWifi(context, prefs, state, access);
+            applyUntrustedWifi(context, state, access);
         } else {
-            applyMobile(context, prefs, state, manual);
+            applyMobile(context, state);
         }
     }
 
     /** Доверенная Wi-Fi: любой активный VPN должен быть выключен. */
-    private static void applyTrustedWifi(Context context, Prefs prefs, VpnState state,
+    private static void applyTrustedWifi(Context context, VpnState state,
                                          NetworkUtils.WifiAccess access) {
         Log.d(TAG, "apply: доверенная Wi-Fi, trust="
                 + (access == null ? Logic.Trust.NONE : access.trust));
@@ -319,10 +309,9 @@ public final class VpnController {
                 fail(context, "Не удалось отключить Tailscale", NetworkUtils.PKG_TAILSCALE);
                 return;
             }
-        } else if (state.active && state.type == VpnType.WDTT) {
-            record(context, "Отключаю WDTT Plus", true, null);
-            if (!stopWdttForSwitch(context, prefs)) {
-                fail(context, "Не удалось отключить WDTT Plus", NetworkUtils.PKG_WDTT);
+        } else if (state.active && state.type == VpnType.FREETURN) {
+            record(context, "Отключаю FreeTurn", true, null);
+            if (!stopFreeturnAndWait(context)) {
                 return;
             }
         }
@@ -341,7 +330,7 @@ public final class VpnController {
     }
 
     /** Незнакомая Wi-Fi (или SSID/BSSID недоступен): Tailscale + exit node. */
-    private static void applyUntrustedWifi(Context context, Prefs prefs, VpnState state,
+    private static void applyUntrustedWifi(Context context, VpnState state,
                                            NetworkUtils.WifiAccess access) {
         Log.d(TAG, "apply: незнакомая Wi-Fi, trust="
                 + (access == null ? Logic.Trust.NONE : access.trust));
@@ -354,10 +343,9 @@ public final class VpnController {
             ExitNodeController.ensureForWifi(context);
             return;
         }
-        if (state.active && state.type == VpnType.WDTT) {
-            record(context, "Отключаю WDTT Plus", true, null);
-            if (!stopWdttForSwitch(context, prefs)) {
-                fail(context, "Не удалось отключить WDTT Plus", NetworkUtils.PKG_WDTT);
+        if (state.active && state.type == VpnType.FREETURN) {
+            record(context, "Отключаю FreeTurn", true, null);
+            if (!stopFreeturnAndWait(context)) {
                 return;
             }
             state = NetworkUtils.detectVpn(context);
@@ -408,12 +396,10 @@ public final class VpnController {
                 + " и вход в аккаунт.", NetworkUtils.PKG_TAILSCALE);
     }
 
-    /** Мобильная сеть: WDTT Plus, при необходимости с ожиданием авто-восстановления. */
-    private static void applyMobile(Context context, Prefs prefs, VpnState state,
-                                    boolean manual) {
-        if (state.active && state.type == VpnType.WDTT) {
-            prefs.setWdttPausedOnWifi(false);
-            record(context, "Моб. сеть • WDTT Plus уже подключён", true, null);
+    /** Мобильная сеть: FreeTurn. */
+    private static void applyMobile(Context context, VpnState state) {
+        if (state.active && state.type == VpnType.FREETURN) {
+            record(context, "Моб. сеть • FreeTurn уже подключён", true, null);
             return;
         }
         if (state.active && state.type == VpnType.OTHER) {
@@ -445,58 +431,12 @@ public final class VpnController {
             }
         }
 
-        // После выхода из доверенной Wi-Fi WDTT восстанавливается сам. Не шлём toggle
-        // вслепую: всегда сначала ждём авто-восстановление 12 с, в том числе при
-        // ручном запуске. Точная семантика паузы WDTT (когда именно клиент уходит
-        // в паузу и как её снимает toggle) требует проверки на устройстве.
-        boolean wdttTrusted = prefs.isWdttTrusted();
-        boolean recentlyLeftWifi = prefs.hasLeftWifiRecently(120000L);
-        boolean wasPaused = prefs.isWdttPausedOnWifi();
-        if (wdttTrusted && recentlyLeftWifi) {
-            record(context, "Ожидаю авто-восстановление WDTT Plus…", true, null);
-            if (waitUntil(new Condition() {
-                @Override
-                public boolean isTrue() {
-                    return NetworkUtils.detectVpn(context).type == VpnType.WDTT;
-                }
-            }, 12000L)) {
-                prefs.setWdttPausedOnWifi(false);
-                record(context, "WDTT Plus восстановился автоматически", true, null);
-                return;
-            }
-
-            state = NetworkUtils.detectVpn(context);
-            if (state.type == VpnType.WDTT) {
-                prefs.setWdttPausedOnWifi(false);
-                record(context, "WDTT Plus восстановился автоматически", true, null);
-                return;
-            }
-            if (state.active) {
-                if (state.type == VpnType.OTHER) {
-                    fail(context, otherVpnMessage(state), state.ownerPackage);
-                } else {
-                    fail(context, "Другой VPN занял слот: " + NetworkUtils.vpnLabel(state),
-                            state.ownerPackage);
-                }
-                return;
-            }
-            if (!manual && wasPaused) {
-                fail(context, "WDTT Plus не восстановился автоматически после выхода из Wi-Fi."
-                                + " Откройте WDTT Plus и включите VPN вручную или проверьте"
-                                + " «Доверенные сети».",
-                        NetworkUtils.PKG_WDTT);
-                return;
-            }
-            if (!manual) {
-                record(context, "WDTT Plus не восстановился автоматически — запускаю принудительно",
-                        true, null);
-            } else {
-                Log.i(TAG, "apply: ручной режим, после ожидания отправляю toggle WDTT");
-            }
+        record(context, "Подключаю FreeTurn", true, null);
+        if (!start(context, VpnType.FREETURN)) {
+            // start() уже записал причину: выключено внешнее управление,
+            // показано уведомление для фонового запуска или команда не ушла.
+            return;
         }
-
-        record(context, "Подключаю WDTT Plus", true, null);
-        start(context, VpnType.WDTT);
 
         boolean appeared = waitUntil(new Condition() {
             @Override
@@ -507,32 +447,58 @@ public final class VpnController {
 
         state = NetworkUtils.detectVpn(context);
         if (state.active && state.type == VpnType.OTHER) {
-            // Чужой VPN не считается успехом WDTT: не очищаем ошибку и не
-            // сбрасываем wdtt_paused_on_wifi.
+            // Чужой VPN не считается успехом FreeTurn: не очищаем ошибку.
             fail(context, otherVpnMessage(state), state.ownerPackage);
             return;
         }
-        if (appeared && state.type == VpnType.WDTT) {
-            prefs.setWdttPausedOnWifi(false);
-            record(context, "Моб. сеть • WDTT Plus подключён", true, null);
+        if (appeared && state.type == VpnType.FREETURN) {
+            record(context, "Моб. сеть • FreeTurn подключён", true, null);
             return;
         }
-        fail(context, "WDTT Plus не запустился. Проверьте VPN-разрешение"
-                + " и «Доверенные сети» в WDTT.", NetworkUtils.PKG_WDTT);
+        fail(context, "FreeTurn не запустился. Проверьте VPN-разрешение,"
+                + " «Внешнее управление» и разрешение «Поверх других приложений».",
+                NetworkUtils.PKG_FREETURN);
     }
 
-    private static void start(Context context, VpnType type) {
+    /**
+     * true — команда отправлена и есть смысл ждать появления VPN. false —
+     * start() уже записал ошибку или показал уведомление для пользователя.
+     */
+    private static boolean start(Context context, VpnType type) {
         if (type == VpnType.TAILSCALE) {
             send(context, ACTION_TS_CONNECT, NetworkUtils.PKG_TAILSCALE);
-        } else if (type == VpnType.WDTT) {
-            if (NetworkUtils.detectVpn(context).active) {
-                Log.i(TAG, "start WDTT: VPN уже активен, toggle не отправлен");
-                return;
-            }
-            // Флаг паузы сбрасывается только после подтверждённого WDTT,
-            // а не до отправки toggle (см. D8).
-            send(context, ACTION_WDTT_TOGGLE, NetworkUtils.PKG_WDTT);
+            return true;
         }
+        if (type != VpnType.FREETURN) {
+            return false;
+        }
+        if (!NetworkUtils.isInstalled(context, NetworkUtils.PKG_FREETURN)) {
+            fail(context, "FreeTurn не установлен", NetworkUtils.PKG_FREETURN);
+            return false;
+        }
+        if (!isFreeturnExternalControlEnabled(context)) {
+            failFreeturnExternalControl(context);
+            return false;
+        }
+        if (!canStartFromBackground(context)) {
+            if (!Notifications.alertsEnabled(context)) {
+                fail(context, "Разрешите уведомления или «Поверх других приложений»,"
+                        + " чтобы запускать FreeTurn из фона.", NetworkUtils.PKG_FREETURN);
+                return false;
+            }
+            Notifications.showFreeturnStartPrompt(context);
+            new Prefs(context).recordNeutral(
+                    "FreeTurn: нажмите уведомление, чтобы разрешить запуск");
+            Notifications.updateMonitor(context);
+            Log.i(TAG, "start FreeTurn: фон запрещён, показано уведомление");
+            return false;
+        }
+        if (!sendFreeturn(context, ACTION_FT_START)) {
+            fail(context, "Не удалось отправить команду запуска FreeTurn",
+                    NetworkUtils.PKG_FREETURN);
+            return false;
+        }
+        return true;
     }
 
     private static boolean stop(Context context, VpnType type) {
@@ -545,65 +511,113 @@ public final class VpnController {
             send(context, ACTION_TS_DISCONNECT, NetworkUtils.PKG_TAILSCALE);
             return true;
         }
-        if (type == VpnType.WDTT) {
+        if (type == VpnType.FREETURN) {
             VpnState state = NetworkUtils.detectVpn(context);
-            if (!state.active || state.type != VpnType.WDTT) {
-                Log.i(TAG, "stop WDTT: WDTT не активен, toggle не отправлен");
+            if (!state.active || state.type != VpnType.FREETURN) {
+                Log.i(TAG, "stop FreeTurn: FreeTurn не активен, команда не отправлена");
                 return false;
             }
-            // Признак паузы здесь не сбрасываем: ручная остановка не доказывает,
-            // что WDTT не был в паузе до неё (см. отслеживание в apply).
-            send(context, ACTION_WDTT_TOGGLE, NetworkUtils.PKG_WDTT);
-            return true;
+            if (!isFreeturnExternalControlEnabled(context)) {
+                failFreeturnExternalControl(context);
+                return false;
+            }
+            if (!canStartFromBackground(context)) {
+                // STOP тоже идёт через activity: без «Поверх других приложений»
+                // система может не дать запустить её из фона. Пробуем один раз,
+                // ожидание и понятная ошибка — в stopFreeturnAndWait().
+                Log.w(TAG, "stop FreeTurn: фоновый запуск запрещён, activity может"
+                        + " не открыться");
+            }
+            return sendFreeturn(context, ACTION_FT_STOP);
         }
         return false;
     }
 
     /**
-     * Останавливает WDTT Plus перед переключением. Если WDTT сам уходит в паузу
-     * на своей доверенной Wi-Fi, сначала ждём авто-паузу; иначе отправляем toggle.
+     * Останавливает FreeTurn и ждёт исчезновения VPN. Ошибку записывает сам,
+     * поэтому вызывающему достаточно вернуться при false.
      */
-    private static boolean stopWdttForSwitch(Context context, Prefs prefs) {
+    private static boolean stopFreeturnAndWait(Context context) {
         VpnState state = NetworkUtils.detectVpn(context);
-        if (!state.active || state.type != VpnType.WDTT) {
+        if (!state.active || state.type != VpnType.FREETURN) {
             return true;
         }
-
-        if (prefs.isWdttTrusted()) {
-            Log.i(TAG, "stopWdttForSwitch: ждём авто-паузу WDTT");
-            waitUntil(new Condition() {
-                @Override
-                public boolean isTrue() {
-                    return NetworkUtils.detectVpn(context).type != VpnType.WDTT;
-                }
-            }, 5000L);
-            state = NetworkUtils.detectVpn(context);
-            if (state.type != VpnType.WDTT) {
-                prefs.setWdttPausedOnWifi(true);
-                prefs.setWdttActiveOnWifi(true);
-                Log.i(TAG, "stopWdttForSwitch: WDTT ушёл в паузу");
-                return true;
-            }
-        }
-
-        if (!stop(context, VpnType.WDTT)) {
-            Log.i(TAG, "stopWdttForSwitch: WDTT уже не активен");
-            return true;
+        if (!stop(context, VpnType.FREETURN)) {
+            return false;
         }
         boolean stopped = waitUntil(new Condition() {
             @Override
             public boolean isTrue() {
-                return NetworkUtils.detectVpn(context).type != VpnType.WDTT;
+                return NetworkUtils.detectVpn(context).type != VpnType.FREETURN;
             }
         }, 8000L);
         if (!stopped) {
-            Log.i(TAG, "stopWdttForSwitch: WDTT не отключился");
+            fail(context, "Не удалось отключить FreeTurn. Проверьте VPN-разрешение"
+                    + " и разрешение «Поверх других приложений».", NetworkUtils.PKG_FREETURN);
             return false;
         }
-        // Паузу не сбрасываем: подтверждённого активного WDTT не было, а
-        // остановка вручную не доказывает, что паузы не было до неё.
-        prefs.setWdttActiveOnWifi(false);
         return true;
+    }
+
+    /**
+     * Явный intent к activity-alias FreeTurn. setComponent, а не setPackage:
+     * START/STOP принимает только ProxyShortcutActivity, а не trampoline.
+     */
+    static Intent freeturnIntent(String action) {
+        Intent intent = new Intent(action);
+        intent.setComponent(new ComponentName(NetworkUtils.PKG_FREETURN, FT_ENTRY_CLASS));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return intent;
+    }
+
+    /** Включено ли в FreeTurn «Внешнее управление» (activity-alias). */
+    static boolean isFreeturnExternalControlEnabled(Context context) {
+        if (context == null) {
+            return false;
+        }
+        try {
+            return context.getPackageManager().getComponentEnabledSetting(
+                    new ComponentName(NetworkUtils.PKG_FREETURN, FT_ENTRY_CLASS))
+                    == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        } catch (Throwable t) {
+            Log.d(TAG, "FreeTurn: не удалось прочитать состояние компонента: " + t);
+            return false;
+        }
+    }
+
+    /**
+     * Разрешён ли запуск activity из фона. На Android 10+ без
+     * SYSTEM_ALERT_WINDOW система блокирует его, даже если у приложения есть
+     * foreground-сервис.
+     */
+    private static boolean canStartFromBackground(Context context) {
+        boolean overlayGranted;
+        try {
+            overlayGranted = Settings.canDrawOverlays(context);
+        } catch (Throwable t) {
+            overlayGranted = false;
+        }
+        return Logic.canStartActivityInBackground(overlayGranted, Build.VERSION.SDK_INT);
+    }
+
+    private static boolean sendFreeturn(Context context, String action) {
+        try {
+            context.startActivity(freeturnIntent(action));
+            Log.i(TAG, "FreeTurn: отправлен " + action);
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "FreeTurn: не удалось отправить " + action, t);
+            return false;
+        }
+    }
+
+    /** Понятная ошибка, когда в FreeTurn выключено «Внешнее управление». */
+    private static void failFreeturnExternalControl(Context context) {
+        String message = "Включите «Внешнее управление» в FreeTurn";
+        new Prefs(context).record(message, false, message);
+        Log.i(TAG, "FAIL: " + message);
+        Notifications.updateMonitor(context);
+        Notifications.showFreeturnExternalControlError(context, message);
     }
 
     private static String otherVpnMessage(VpnState state) {
@@ -677,8 +691,8 @@ public final class VpnController {
         if (type == VpnType.TAILSCALE) {
             return NetworkUtils.PKG_TAILSCALE;
         }
-        if (type == VpnType.WDTT) {
-            return NetworkUtils.PKG_WDTT;
+        if (type == VpnType.FREETURN) {
+            return NetworkUtils.PKG_FREETURN;
         }
         return null;
     }

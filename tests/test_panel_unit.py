@@ -124,3 +124,16 @@ def test_memory_and_tasks_limits_anywhere_in_unit():
     for line in text.splitlines():
         assert "--workers" not in line
         assert "0.0.0.0" not in line
+
+
+def test_freeturn_version_path_is_readable_not_writable():
+    """Панель только читает /opt/free-turn-proxy/version.
+
+    ProtectSystem=strict оставляет /opt доступным для чтения; путь версии не
+    должен попадать в ReadWritePaths (запись туда панели не нужна) и не
+    должен скрываться InaccessiblePaths.
+    """
+    parser = load_unit()
+    assert "inaccessiblepaths" not in parser["Service"]
+    paths = service_value("ReadWritePaths").split()
+    assert not any(p.lstrip("-").startswith("/opt/free-turn-proxy") for p in paths)

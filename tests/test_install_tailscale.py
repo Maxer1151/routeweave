@@ -194,7 +194,7 @@ def test_step_numbers_renumbered():
     assert re.search(r"^# -+ 11\. Tailscale\b", text, re.MULTILINE)
     assert re.search(r"^# -+ 12\. Firewall\b", text, re.MULTILINE)
     assert re.search(r"^# -+ 13\. Запуск\b", text, re.MULTILINE)
-    assert re.search(r"^# -+ 14\. WDTT-Plus\b", text, re.MULTILINE)
+    assert re.search(r"^# -+ 14\. FreeTurn\b", text, re.MULTILINE)
 
 
 def test_install_tailscale_flags_and_package():

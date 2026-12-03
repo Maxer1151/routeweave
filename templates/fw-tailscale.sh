@@ -3,7 +3,7 @@
 #
 # Сервер работает exit node. В режиме policy (дефолт) forwarded-трафик из
 # tailnet приходит на tailscale0 и уходит в mihomo TUN (Meta) по
-# policy-routing table 2022 — так же, как трафик wdtt0. В режиме nat трафик
+# policy-routing table 2022 — так же, как трафик ft-wg0 (legacy wdtt0). В режиме nat трафик
 # метится 0x100000 в mangle PREROUTING и уходит в main (WAN) правилом
 # priority 8992, а затем маскарадится; TUN-правила при этом не используются.
 # Ответы exit-node-клиентам в обоих режимах резолвятся через main: это
@@ -580,7 +580,7 @@ doctor() {
     fi
   fi
 
-  # 8. ufw: tailnet должен получать те же порты, что LAN/WDTT.
+  # 8. ufw: tailnet должен получать те же порты, что LAN/FreeTurn.
   ufw_out=""
   if command -v ufw >/dev/null 2>&1; then
     ufw_out=$(ufw status 2>/dev/null || true)

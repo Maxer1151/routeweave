@@ -131,9 +131,10 @@ def test_fw_base_guard_ports_and_zones():
     ):
         assert snippet in text, f"нет {snippet!r}"
 
-    # Доверенные зоны: tailscale0, wdtt0 и подсети.
+    # Доверенные зоны: tailscale0, ft-wg0, legacy wdtt0 и подсети.
     for snippet in (
         'add_in_iface "$TS_IFACE"',
+        'add_in_iface "ft-wg0"',
         'add_in_iface "wdtt0"',
         'add_in_net "$WG_SUBNET"',
         'add_in_net "$TS_SUBNET"',

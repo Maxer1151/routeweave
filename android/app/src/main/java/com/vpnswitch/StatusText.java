@@ -22,7 +22,7 @@ public final class StatusText {
     /** Та же строка по уже посчитанным kind и состоянию VPN. */
     public static String currentLine(NetKind kind, VpnState vpn) {
         String network = NetworkUtils.kindLabel(kind);
-        if (vpn.active && (vpn.type == VpnType.TAILSCALE || vpn.type == VpnType.WDTT)) {
+        if (vpn.active && (vpn.type == VpnType.TAILSCALE || vpn.type == VpnType.FREETURN)) {
             return network + " • " + NetworkUtils.vpnLabel(vpn) + " подключён";
         }
         if (vpn.active) {
@@ -49,7 +49,7 @@ public final class StatusText {
                     : R.string.rule_wifi_untrusted);
         }
         if (kind == NetKind.MOBILE) {
-            return context.getString(R.string.rule_mobile_wdtt);
+            return context.getString(R.string.rule_mobile_freeturn);
         }
         return context.getString(R.string.rule_wait_network);
     }

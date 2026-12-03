@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">VPN Авто</string>
     <string name="app_version_format">v%1$s</string>
-    <string name="subtitle">Переключение Tailscale и WDTT Plus по типу сети и доверенным Wi-Fi</string>
+    <string name="subtitle">Переключение Tailscale и FreeTurn по типу сети и доверенным Wi-Fi</string>
 
     <string name="section_status">Статус</string>
     <string name="section_trusted_wifi">Доверенные Wi-Fi</string>
@@ -31,9 +31,8 @@
     <string name="hero_badge_error">Ошибка</string>
     <string name="hero_badge_wait">Ожидание</string>
 
-    <string name="trusted_title">Учитывать авто-паузу WDTT Plus на его доверенных сетях</string>
     <string name="trusted_wifi_summary">Сети из этого списка считаются доверенными: на них VPN отключается.</string>
-    <string name="trusted_hint">Список хранится в «VPN Авто» и не связан со списком «Доверенных сетей» в WDTT Plus. Доверенная Wi-Fi → VPN выключен; незнакомая Wi-Fi или недоступный SSID → Tailscale с exit node; мобильная сеть → WDTT Plus.</string>
+    <string name="trusted_hint">Список хранится в «VPN Авто». Доверенная Wi-Fi → VPN выключен; незнакомая Wi-Fi или недоступный SSID → Tailscale с exit node; мобильная сеть → FreeTurn.</string>
 
     <string name="label_current_ssid">Текущий SSID: %1$s</string>
     <string name="ssid_trusted">Доверенная</string>
@@ -89,20 +88,28 @@
 
     <string name="btn_tailscale_on">Tailscale вкл</string>
     <string name="btn_tailscale_off">Tailscale выкл</string>
-    <string name="btn_wdtt_on">WDTT вкл</string>
-    <string name="btn_wdtt_off">WDTT выкл</string>
+    <string name="btn_ft_on">FreeTurn вкл</string>
+    <string name="btn_ft_off">FreeTurn выкл</string>
     <string name="btn_open_tailscale">Открыть Tailscale</string>
-    <string name="btn_open_wdtt">Открыть WDTT Plus</string>
+    <string name="btn_open_ft">Открыть FreeTurn</string>
 
     <string name="diag_tailscale">Tailscale</string>
-    <string name="diag_wdtt">WDTT Plus</string>
+    <string name="diag_freeturn">FreeTurn</string>
+    <string name="diag_external">Внешнее управление</string>
+    <string name="diag_overlay">Фоновый запуск</string>
+    <string name="diag_vpn">Активный VPN</string>
     <string name="diag_notifications">Уведомления</string>
     <string name="diag_battery">Оптимизация батареи</string>
     <string name="diag_ssid">Доступ к SSID</string>
     <string name="btn_configure">Настроить</string>
+    <string name="btn_overlay_permission">Разрешить фоновый запуск</string>
+    <string name="btn_overlay_granted">Фоновый запуск разрешён</string>
 
     <string name="diag_installed">Установлен</string>
     <string name="diag_not_installed">Не установлен</string>
+    <string name="diag_enabled">Включено</string>
+    <string name="diag_disabled">Выключено</string>
+    <string name="diag_vpn_none">Нет</string>
     <string name="diag_notif_allowed">Разрешены</string>
     <string name="diag_notif_denied">Запрещены</string>
     <string name="diag_battery_off">Отключена</string>
@@ -112,7 +119,7 @@
     <string name="diag_location_off">Геолокация выключена</string>
     <string name="diag_background_denied">Только при использовании</string>
 
-    <string name="setup_text">1. Tailscale: войдите в аккаунт и разрешите VPN-подключение.\n2. WDTT Plus: импортируйте профиль и разрешите VPN.\n3. Разрешите доступ к местоположению и выберите «Разрешить всегда»: без этого Android скрывает имя Wi-Fi.\n4. Добавьте домашнюю сеть в «Доверенные Wi-Fi».\n5. Разрешите уведомления и отключите оптимизацию батареи для «VPN Авто».\n6. Включите автопереключение.</string>
+    <string name="setup_text">1. Tailscale: войдите в аккаунт и разрешите VPN-подключение.\n2. FreeTurn: установите, разрешите VPN и включите «Внешнее управление» в настройках FreeTurn.\n3. Разрешите «Поверх других приложений» для «VPN Авто»: без этого Android не даёт запускать FreeTurn из фона.\n4. Разрешите доступ к местоположению и выберите «Разрешить всегда»: без этого Android скрывает имя Wi-Fi.\n5. Добавьте домашнюю сеть в «Доверенные Wi-Fi».\n6. Разрешите уведомления и отключите оптимизацию батареи для «VPN Авто».\n7. Включите автопереключение.</string>
 
     <string name="footer_version_format">Версия %1$s</string>
 
@@ -129,9 +136,13 @@
     <string name="notif_needed_later">Позже</string>
     <string name="notif_rule">Правило: %1$s</string>
     <string name="notif_error_title">VPN Авто: требуется внимание</string>
+    <string name="notif_freeturn_start_title">Запустить FreeTurn</string>
+    <string name="notif_freeturn_start_text">Нажмите, чтобы разрешить «VPN Авто» запускать FreeTurn из фона. Или выдайте разрешение «Поверх других приложений» в настройках приложения.</string>
     <string name="action_apply">Применить</string>
     <string name="action_open_app">Открыть приложение</string>
-    <string name="action_open_wdtt">Открыть WDTT</string>
+    <string name="action_start_freeturn">Запустить</string>
+    <string name="action_open_freeturn">Открыть FreeTurn</string>
+    <string name="action_open_freeturn_settings">Настройки FreeTurn</string>
     <string name="action_open_tailscale">Открыть Tailscale</string>
 
     <string name="toast_other_vpn">Сначала отключите другой VPN</string>
@@ -139,6 +150,7 @@
     <string name="toast_open_failed">Не удалось открыть приложение</string>
     <string name="toast_service_failed">Не удалось запустить мониторинг</string>
     <string name="toast_settings_failed">Не удалось открыть настройки батареи</string>
+    <string name="toast_overlay_settings_failed">Не удалось открыть настройки фонового запуска</string>
     <string name="toast_location_settings_failed">Не удалось открыть настройки геолокации</string>
     <string name="toast_app_settings_failed">Не удалось открыть настройки приложения</string>
     <string name="toast_already_connected">Этот VPN уже подключён</string>

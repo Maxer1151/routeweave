@@ -766,7 +766,7 @@ public final class Logic {
         return prefixMatches(targetAddr, targetPrefix, routeAddr);
     }
 
-    /** Целевой VPN по текущей сети: доверенная Wi-Fi — none, незнакомая — Tailscale, моб. — WDTT. */
+    /** Целевой VPN по текущей сети: доверенная Wi-Fi — none, незнакомая — Tailscale, моб. — FreeTurn. */
     public static VpnType targetFor(NetKind kind, boolean trustedWifi) {
         if (kind == null) {
             return VpnType.NONE;
@@ -775,12 +775,22 @@ public final class Logic {
             case WIFI:
                 return trustedWifi ? VpnType.NONE : VpnType.TAILSCALE;
             case MOBILE:
-                return VpnType.WDTT;
+                return VpnType.FREETURN;
             case OTHER:
             case NONE:
             default:
                 return VpnType.NONE;
         }
+    }
+
+    /**
+     * Можно ли запускать activity из фона. Начиная с Android 10 (API 29)
+     * система блокирует фоновый старт activity, кроме приложений с разрешением
+     * SYSTEM_ALERT_WINDOW («Наложение поверх других приложений»). Одного
+     * foreground-сервиса для этого недостаточно.
+     */
+    public static boolean canStartActivityInBackground(boolean overlayGranted, int sdkInt) {
+        return sdkInt < 29 || overlayGranted;
     }
 
     /**
@@ -803,7 +813,7 @@ public final class Logic {
                 return vpnActive && actual == VpnType.TAILSCALE
                         && (!exitRequired || exitActive);
             case MOBILE:
-                return vpnActive && actual == VpnType.WDTT;
+                return vpnActive && actual == VpnType.FREETURN;
             case OTHER:
             case NONE:
             default:
@@ -828,14 +838,5 @@ public final class Logic {
             minutes = RETRY_MAX_MINUTES;
         }
         return (int) (minutes * MINUTE_MS);
-    }
-
-    /** true, если момент {@code at} был не позже {@code now} и не старше окна. */
-    public static boolean withinWindow(long now, long at, long windowMs) {
-        if (at <= 0L || windowMs < 0L) {
-            return false;
-        }
-        long diff = now - at;
-        return diff >= 0L && diff <= windowMs;
     }
 }

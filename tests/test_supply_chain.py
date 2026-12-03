@@ -5,7 +5,7 @@
   падает при пустой/битой/несовпавшей сумме; ``ALLOW_UNVERIFIED=1`` — явный
   тестовый обход с предупреждением;
 - в install.sh нет mutable-источников (последний релиз GitHub, GitHub API),
-  версии mihomo/WDTT/zashboard закреплены константами, а их суммы — 64 hex;
+  версии mihomo/FreeTurn/zashboard закреплены константами, а их суммы — 64 hex;
 - zashboard качается по URL с ``$ZASHBOARD_VER`` и распаковывается только
   после проверки суммы, с отказом от абсолютных путей, ``..``, симлинков и
   setuid-файлов;
@@ -44,12 +44,16 @@ EXPECTED_CONSTANTS = {
     "ZASHBOARD_SHA256_PINNED": (
         "4f16cce229e223bd07b5a3daccfbfb8bf349d7335572d412959284ab6c9bab50"
     ),
-    "WDTT_PINNED_TAG": "v20",
-    "WDTT_PINNED_NAME": (
-        "WDTT-Plus-server-v20-installer-0.20.3-linux-amd64.tar.gz"
+    "FREETURN_REPO": "hackdiaz-dev/free-turn-proxy",
+    "FREETURN_PINNED_TAG": "v5.0.0",
+    "FREETURN_SHA256_INSTALL_SH": (
+        "970c2a6dda802bc2ba58be8ad94e66e2d602fb0248c4c00003eba7b77eefe14b"
     ),
-    "WDTT_SHA256": (
-        "466aa573e9b97160964d06ccfb04a3f99a19f5f0b760b6491b0fe0ab97e040e8"
+    "FREETURN_SHA256_AMD64": (
+        "ee697992e4bc75e6d7aa1e83ce0bfd9e9268bf38be4bc3f2969a1b6a32612a4c"
+    ),
+    "FREETURN_SHA256_ARM64": (
+        "80237ea4e4059a3e2a73e53a3890e7e4a1a7d9c4f73f380b9c8f359d70918c16"
     ),
     "ZAPRET_PINNED_COMMIT": "c4d0b1990129dce2b28095277173ee0d7702d304",
 }
@@ -59,7 +63,9 @@ SHA_CONSTANTS = (
     "MIHOMO_SHA256_AMD64",
     "MIHOMO_SHA256_ARM64",
     "ZASHBOARD_SHA256_PINNED",
-    "WDTT_SHA256",
+    "FREETURN_SHA256_INSTALL_SH",
+    "FREETURN_SHA256_AMD64",
+    "FREETURN_SHA256_ARM64",
 )
 
 VERIFY_TEMPLATE = """set -u
@@ -270,15 +276,22 @@ def test_zashboard_has_no_env_sum_override():
     assert "${ZASHBOARD_SHA256:-" not in TEXT
 
 
-# ------------------------------------ WDTT -------------------------------------
+# ---------------------------------- FreeTurn -----------------------------------
 
 
-def test_wdtt_uses_pinned_asset_and_sum():
-    assert 'tag="$WDTT_PINNED_TAG"' in TEXT
-    assert 'name="$WDTT_PINNED_NAME"' in TEXT
-    assert '"$actual" != "$WDTT_SHA256"' in TEXT
-    # Ветка «API недоступен → fallback» больше не нужна.
-    assert "WDTT_FALLBACK" not in TEXT
+def test_freeturn_uses_pinned_asset_and_sum():
+    assert 'FREETURN_REPO="hackdiaz-dev/free-turn-proxy"' in TEXT
+    assert 'FREETURN_PINNED_TAG="v5.0.0"' in TEXT
+    assert 'releases/download/$FREETURN_PINNED_TAG' in TEXT
+    assert 'freeturn_verify_pinned "$FT_TMP/install.sh" "$FREETURN_SHA256_INSTALL_SH"' in TEXT
+    assert 'freeturn_verify_pinned "$FT_TMP/$asset" "$sha"' in TEXT
+    # checksums.txt — дополнительный сигнал, расхождение отклоняет релиз.
+    assert "checksums.txt расходится с зашитой суммой" in TEXT
+    # --allow-unverified не отключает проверки FreeTurn.
+    block = TEXT.split("# ---------- FreeTurn", 1)[1].split(
+        "# ---------- 0. Система", 1
+    )[0]
+    assert "ALLOW_UNVERIFIED" not in block
 
 
 # ----------------------------------- zapret ------------------------------------

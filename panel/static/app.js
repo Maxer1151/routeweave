@@ -44,6 +44,10 @@
       title: 'Firewall', unit: 'routeweave-firewall.service', hint: 'ip_forward · FORWARD · QUIC',
       api: null, required: true, icon: 'i-lock'
     },
+    'free-turn-proxy': {
+      title: 'FreeTurn', unit: 'free-turn-proxy.service', hint: 'WireGuard ft-wg0 · UDP 56000',
+      api: null, required: false, icon: 'i-globe'
+    },
     tailscaled: {
       title: 'Tailscale', unit: 'tailscaled.service', hint: 'exit node · tailnet · опционально',
       api: null, required: false, icon: 'i-globe'
@@ -58,7 +62,7 @@
     }
   };
 
-  const SERVICE_ORDER = ['mihomo', 'zapret-nfqws', 'routeweave-firewall', 'tailscaled', 'routeweave-panel', 'routeweave-tgwsproxy'];
+  const SERVICE_ORDER = ['mihomo', 'zapret-nfqws', 'routeweave-firewall', 'free-turn-proxy', 'tailscaled', 'routeweave-panel', 'routeweave-tgwsproxy'];
 
   const PROBE_META = {
     chatgpt_via_socks: { label: 'ChatGPT через SOCKS' },
@@ -1628,13 +1632,14 @@
       { label: 'IP сервера', value: cfg.server_ip || '—', mono: true },
       { label: 'SOCKS-прокси', value: cfg.socks || '—' },
       { label: 'BASE_DOMAIN', value: cfg.base_domain || '—', mono: true },
-      { label: 'WG-подсеть (WDTT)', value: cfg.wg_subnet || '—', mono: true },
+      { label: 'WG-подсеть (FreeTurn)', value: cfg.wg_subnet || '—', mono: true },
+      { label: 'FreeTurn', value: cfg.freeturn_version || '—', mono: true },
       { label: 'QUIC DROP', value: cfg.quic_drop, bool: true },
       { label: 'Telegram-прокси', boolValue: cfg.tgws_enabled === true, yes: 'включён', no: 'выключен' },
       { label: 'mihomo API', value: (st && st.mihomo_api) || '—', tone: st && st.mihomo_api === 'ok' ? 'ok' : 'warn' }
     ];
     if (cfg.tg_link_ip) {
-      rows.splice(6, 0, { label: 'IP для Telegram', value: cfg.tg_link_ip, mono: true });
+      rows.splice(7, 0, { label: 'IP для Telegram', value: cfg.tg_link_ip, mono: true });
     }
 
     for (const row of rows) {
@@ -1676,7 +1681,7 @@
     }
     const wgHost = wgHostFromSubnet(cfg.wg_subnet);
     if (wgHost) {
-      items.push({ label: 'WDTT (расчётный адрес)', value: wgHost + ':1443' });
+      items.push({ label: 'FreeTurn (расчётный адрес)', value: wgHost + ':1443' });
     }
     const ts = state.status && state.status.tailscale;
     const tsIp = ts && typeof ts.self_ip === 'string' ? ts.self_ip : '';

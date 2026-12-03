@@ -18,11 +18,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Android 10+ разрешает запуск activity FreeTurn из фона только с этим
+         специальным разрешением («Поверх других приложений»). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Пакеты, с которыми работаем через явные broadcast/intent. -->
+    <!-- Пакеты, с которыми работаем через явные intent/broadcast. -->
     <queries>
         <package android:name="com.tailscale.ipn" />
-        <package android:name="com.wdtt.plus" />
+        <package android:name="com.freeturn.app" />
     </queries>
 
     <application

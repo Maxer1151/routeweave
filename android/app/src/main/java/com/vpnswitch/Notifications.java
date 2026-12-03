@@ -7,8 +7,10 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 
 /** Каналы и уведомления приложения. */
@@ -23,6 +25,8 @@ public final class Notifications {
 
     public static final int NOTIF_MONITOR = 1001;
     public static final int NOTIF_ERROR = 1002;
+    /** Подсказка нажать, чтобы FreeTurn запустился из фона. */
+    public static final int NOTIF_FREETURN_START = 1003;
 
     /** Источники ошибок: по ним уведомление очищается адресно. */
     public static final String ERROR_SOURCE_VPN = "vpn";
@@ -36,6 +40,7 @@ public final class Notifications {
     private static final int REQ_MONITOR_APPLY = 200;
     private static final int REQ_ERROR_CONTENT = 300;
     private static final int REQ_ERROR_ACTION = 301;
+    private static final int REQ_FREETURN_START = 400;
 
     private static final int FLAGS = PendingIntent.FLAG_IMMUTABLE
             | PendingIntent.FLAG_UPDATE_CURRENT;
@@ -225,8 +230,8 @@ public final class Notifications {
                     PendingIntent.getActivity(context, REQ_ERROR_ACTION, open, FLAGS);
 
             String actionLabel;
-            if (NetworkUtils.PKG_WDTT.equals(targetPackage)) {
-                actionLabel = context.getString(R.string.action_open_wdtt);
+            if (NetworkUtils.PKG_FREETURN.equals(targetPackage)) {
+                actionLabel = context.getString(R.string.action_open_freeturn);
             } else if (NetworkUtils.PKG_TAILSCALE.equals(targetPackage)) {
                 actionLabel = context.getString(R.string.action_open_tailscale);
             } else {
@@ -255,6 +260,102 @@ public final class Notifications {
         }
     }
 
+    /**
+     * Android 10+ не разрешает запускать activity из фона без
+     * SYSTEM_ALERT_WINDOW. Показываем важное уведомление: нажатие открывает
+     * тот же START_PROXY у FreeTurn, что и прямой запуск.
+     */
+    public static void showFreeturnStartPrompt(Context context) {
+        try {
+            ensureChannels(context);
+            if (!alertsEnabled(context)) {
+                Log.w(TAG, "showFreeturnStartPrompt: уведомления выключены");
+                return;
+            }
+            NotificationManager nm =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+
+            Intent start = VpnController.freeturnIntent(VpnController.ACTION_FT_START);
+            PendingIntent startPi =
+                    PendingIntent.getActivity(context, REQ_FREETURN_START, start, FLAGS);
+            String text = context.getString(R.string.notif_freeturn_start_text);
+
+            Notification.Action action = new Notification.Action.Builder(
+                    Icon.createWithResource(context, R.drawable.ic_notification),
+                    context.getString(R.string.action_start_freeturn),
+                    startPi).build();
+
+            Notification notification = new Notification.Builder(context, CHANNEL_ALERTS_V2)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(context.getString(R.string.notif_freeturn_start_title))
+                    .setContentText(text)
+                    .setStyle(new Notification.BigTextStyle().bigText(text))
+                    .setContentIntent(startPi)
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(true)
+                    .setColor(context.getColor(R.color.colorAccent))
+                    .addAction(action)
+                    .build();
+
+            nm.notify(NOTIF_FREETURN_START, notification);
+        } catch (Throwable t) {
+            Log.e(TAG, "showFreeturnStartPrompt failed", t);
+        }
+    }
+
+    /**
+     * Ошибка «включите внешнее управление»: открывает системные настройки
+     * приложения FreeTurn (ACTION_APPLICATION_DETAILS_SETTINGS), откуда видно
+     * установленный пакет и кнопку запуска.
+     */
+    public static void showFreeturnExternalControlError(Context context, String text) {
+        try {
+            new Prefs(context).setErrorSource(ERROR_SOURCE_VPN);
+            ensureChannels(context);
+            if (!alertsEnabled(context)) {
+                Log.w(TAG, "showFreeturnExternalControlError: уведомления выключены");
+                return;
+            }
+            NotificationManager nm =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+
+            Intent open = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + NetworkUtils.PKG_FREETURN));
+            PendingIntent openPi =
+                    PendingIntent.getActivity(context, REQ_ERROR_CONTENT, open, FLAGS);
+
+            Notification.Action action = new Notification.Action.Builder(
+                    Icon.createWithResource(context, R.drawable.ic_notification),
+                    context.getString(R.string.action_open_freeturn_settings),
+                    openPi).build();
+
+            // Подсказка «нажмите, чтобы запустить» больше не сработает:
+            // внешнее управление выключено, alias не примет START_PROXY.
+            nm.cancel(NOTIF_FREETURN_START);
+
+            Notification notification = new Notification.Builder(context, CHANNEL_ALERTS_V2)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle(context.getString(R.string.notif_error_title))
+                    .setContentText(text)
+                    .setStyle(new Notification.BigTextStyle().bigText(text))
+                    .setContentIntent(openPi)
+                    .setAutoCancel(true)
+                    .setColor(context.getColor(R.color.colorRed))
+                    .addAction(action)
+                    .build();
+
+            nm.notify(NOTIF_ERROR, notification);
+        } catch (Throwable t) {
+            Log.e(TAG, "showFreeturnExternalControlError failed", t);
+        }
+    }
+
     /** Убирает уведомление об ошибке после успешного восстановления VPN. */
     public static void clearError(Context context) {
         clearError(context, null);
@@ -275,6 +376,7 @@ public final class Notifications {
                     (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.cancel(NOTIF_ERROR);
+                nm.cancel(NOTIF_FREETURN_START);
             }
             prefs.setErrorSource("");
         } catch (Throwable t) {

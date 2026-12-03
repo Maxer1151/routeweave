@@ -14,16 +14,12 @@ public final class Prefs {
 
     private static final String KEY_AUTO_ENABLED = "auto_enabled";
     private static final String KEY_TRUSTED_SSIDS = "trusted_ssids";
-    private static final String KEY_WDTT_TRUSTED = "wdtt_trusted";
-    private static final String KEY_WDTT_PAUSED_ON_WIFI = "wdtt_paused_on_wifi";
-    private static final String KEY_WDTT_ACTIVE_ON_WIFI = "wdtt_active_on_wifi";
     private static final String KEY_LAST_STATUS = "last_status";
     private static final String KEY_LAST_OK = "last_ok";
     private static final String KEY_LAST_TIME = "last_time";
     private static final String KEY_LAST_ERROR = "last_error";
     private static final String KEY_ERROR_SOURCE = "error_source";
     private static final String KEY_LAST_NET_KIND = "last_net_kind";
-    private static final String KEY_LEFT_WIFI_AT = "left_wifi_at";
 
     private static final String KEY_EXIT_MANAGE_ENABLED = "exit_manage_enabled";
     private static final String KEY_EXIT_NODE_NAME = "exit_node_name";
@@ -63,14 +59,6 @@ public final class Prefs {
 
     public void setAutoEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_AUTO_ENABLED, enabled).apply();
-    }
-
-    public boolean isWdttTrusted() {
-        return prefs.getBoolean(KEY_WDTT_TRUSTED, true);
-    }
-
-    public void setWdttTrusted(boolean trusted) {
-        prefs.edit().putBoolean(KEY_WDTT_TRUSTED, trusted).apply();
     }
 
     // --- Собственный список доверенных Wi-Fi -------------------------------
@@ -163,31 +151,6 @@ public final class Prefs {
         return result;
     }
 
-    /**
-     * true, если WDTT Plus реально ушёл в паузу на доверенной Wi-Fi.
-     * В этом состоянии toggle отправлять нельзя: он выключил бы паузу/восстановление.
-     */
-    public boolean isWdttPausedOnWifi() {
-        return prefs.getBoolean(KEY_WDTT_PAUSED_ON_WIFI, false);
-    }
-
-    public void setWdttPausedOnWifi(boolean paused) {
-        prefs.edit().putBoolean(KEY_WDTT_PAUSED_ON_WIFI, paused).apply();
-    }
-
-    /**
-     * true, если WDTT был активен, пока приложение находилось на Wi-Fi. Флаг
-     * ставится при наблюдении активного WDTT и переживает его авто-паузу: по
-     * нему уход с Wi-Fi помечает паузу, не полагаясь на момент callback'а.
-     */
-    public boolean isWdttActiveOnWifi() {
-        return prefs.getBoolean(KEY_WDTT_ACTIVE_ON_WIFI, false);
-    }
-
-    public void setWdttActiveOnWifi(boolean active) {
-        prefs.edit().putBoolean(KEY_WDTT_ACTIVE_ON_WIFI, active).apply();
-    }
-
     public String getLastStatus() {
         return prefs.getString(KEY_LAST_STATUS, "");
     }
@@ -229,19 +192,6 @@ public final class Prefs {
     public void setLastNetKind(NetKind kind) {
         prefs.edit().putString(KEY_LAST_NET_KIND,
                 (kind == null ? NetKind.NONE : kind).name()).apply();
-    }
-
-    /** Время (System.currentTimeMillis), когда приложение зафиксировало уход с Wi-Fi. */
-    public long getLeftWifiAt() {
-        return prefs.getLong(KEY_LEFT_WIFI_AT, 0L);
-    }
-
-    public void setLeftWifiAt(long timeMs) {
-        prefs.edit().putLong(KEY_LEFT_WIFI_AT, timeMs).apply();
-    }
-
-    public boolean hasLeftWifiRecently(long windowMs) {
-        return Logic.withinWindow(System.currentTimeMillis(), getLeftWifiAt(), windowMs);
     }
 
     // --- Exit node Tailscale -------------------------------------------------

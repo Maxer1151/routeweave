@@ -31,8 +31,9 @@
 # (DNS 53, панель PANEL_PORT, API mihomo 9090, прокси 7890). Сервисы открыты
 # только из доверенных зон: из LAN — при совпадении интерфейса LAN_IFACE И
 # приватного источника LAN_CIDR (10/8, 172.16/12, 192.168/16), из VPN и
-# Tailscale — по интерфейсу (tailscale0, wdtt0) или подсети (WG_SUBNET,
-# TS_SUBNET, 100.64.0.0/10). На VPS с единственным публичным NIC (LAN_IFACE =
+# Tailscale — по интерфейсу (tailscale0, ft-wg0, legacy wdtt0) или подсети
+# (WG_SUBNET, TS_SUBNET, 100.64.0.0/10). На VPS с единственным публичным NIC
+# (LAN_IFACE =
 # публичный интерфейс) и при пробросе порта с WAN source не приватный, поэтому
 # панель/DNS/API в WAN закрыты. Для этих портов стоит и явный DROP из
 # остальных источников: при INPUT policy ACCEPT (docker) иначе панель и API
@@ -52,11 +53,12 @@
 #
 # Tailnet-адреса (TS_SUBNET) уходят в main правилом priority 8991: иначе
 # policy-routing mihomo (table 2022) заворачивает ответы exit-node-клиентам
-# обратно в TUN. 8991 свободен: 8990 — WDTT, 8993 — WAN, 9001/9002 — mihomo.
+# обратно в TUN. 8991 свободен: 8990 — FreeTurn (legacy WDTT), 8993 — WAN,
+# 9001/9002 — mihomo.
 #
 # Exit node работает в одном из двух режимов (TS_EXIT_MODE):
 #   policy (дефолт) — forwarded-трафик из tailscale0 уходит в TUN Meta
-#     (table 2022) и получает ту же политику mihomo, что LAN и WDTT:
+#     (table 2022) и получает ту же политику mihomo, что LAN и FreeTurn:
 #     geo -> SOCKS, dpi -> zapret, RU -> direct;
 #   nat — трафик из tailscale0 метится в mangle PREROUTING меткой 0x100000
 #     и по правилу priority 8992 уходит в main (WAN), затем маскарадится в
@@ -66,7 +68,7 @@
 #     в NAT они безвредны.
 # Метка 0x100000 свободна: 0x40000 — tailscale subnet-route, 0x80000 —
 # zapret, 0x200000 — дефолт WAN_INGRESS. Приоритет 8992 свободен: 8990 —
-# WDTT, 8991 — tailnet, 8993 — WAN, 9001/9002 — mihomo.
+# FreeTurn (legacy WDTT), 8991 — tailnet, 8993 — WAN, 9001/9002 — mihomo.
 # Использование: fw-base.sh start|stop|doctor
 set -Eeuo pipefail
 
@@ -211,7 +213,7 @@ fi
 TUN_IFACE="${TUN_IFACE:-Meta}"
 WG_SUBNET="${WG_SUBNET:-10.66.66.0/24}"
 # Вход Tailscale: сервер работает exit node, forwarded-трафик из tailscale0
-# получает ту же политику, что LAN и wdtt0.
+# получает ту же политику, что LAN и ft-wg0 (legacy wdtt0).
 TS_IFACE="${TS_IFACE:-tailscale0}"
 TS_SUBNET="${TS_SUBNET:-100.64.0.0/10}"
 
@@ -236,8 +238,8 @@ TS_NAT_RULE_PRIO=8992
 TS_MARK_CHAIN="ROUTEWEAVE-TSMARK"
 TS_NAT_CHAIN="ROUTEWEAVE-TSNAT"
 
-# Список VPN-интерфейсов собираем динамически: жёсткий "wg+" не матчит wdtt0
-# (это не wg-интерфейс по имени), а имена wg* зависят от установки.
+# Список VPN-интерфейсов собираем динамически: жёсткий "wg+" не матчит
+# ft-wg0/wdtt0 (имена не wg*), а имена wg* зависят от установки.
 VPN_IFACES=()
 add_vpn() {
   local if="${1%%@*}"
@@ -245,10 +247,11 @@ add_vpn() {
   case " ${VPN_IFACES[*]-} " in *" $if "*) return 0 ;; esac
   VPN_IFACES+=("$if")
 }
-# Базовые имена (wdtt0 и TS_IFACE) добавляем всегда: правило по имени начнёт
-# работать само, как только интерфейс появится, перезапускать firewall не
-# придётся.
-add_vpn wdtt0
+# Базовые имена (ft-wg0, legacy wdtt0 и TS_IFACE) добавляем всегда: правило
+# по имени начнёт работать само, как только интерфейс появится, перезапускать
+# firewall не придётся.
+add_vpn ft-wg0
+add_vpn wdtt0   # legacy WDTT, откат
 add_vpn "$TS_IFACE"
 # Существующие wg* берём из ip -o link (там имя вида wg0@NONE — суффикс режем).
 while read -r if; do
@@ -257,7 +260,7 @@ done < <(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | grep -E '^wg' |
 
 # --- Вход на шлюз: доверенные зоны и порты сервисов ------------------------
 # Пустые значения не добавляем: -i "" iptables не поймёт. LAN_IFACE может быть
-# пуст (не нашли NIC) — тогда остаются tailscale0/wdtt0 и подсети, а DROP для
+# пуст (не нашли NIC) — тогда остаются tailscale0/ft-wg0 и подсети, а DROP для
 # сервисных портов всё равно ставится.
 # LAN в IN_IFACES намеренно нет: интерфейс без приватного source открывал бы
 # сервисы в WAN (VPS с публичным NIC, проброс порта). LAN-правила ниже требуют
@@ -277,7 +280,8 @@ add_in_net() {
   IN_NETS+=("$net")
 }
 add_in_iface "$TS_IFACE"
-add_in_iface "wdtt0"
+add_in_iface "ft-wg0"
+add_in_iface "wdtt0"   # legacy WDTT, откат
 add_in_net "$WG_SUBNET"
 add_in_net "$TS_SUBNET"
 add_in_net "100.64.0.0/10"
@@ -457,7 +461,7 @@ start() {
   # 7a. LAN — только при совпадении интерфейса И приватного источника.
   #     Одного -i LAN_IFACE мало: на VPS это публичный NIC, а при пробросе
   #     порта source приходит из WAN на LAN_IFACE. Без LAN_NETS LAN закрыт
-  #     (доступ остаётся через tailscale/wdtt/WG/SSH-туннель).
+  #     (доступ остаётся через tailscale/ft-wg0/WG/SSH-туннель).
   if [ -n "$LAN_IFACE" ] && [ "${LAN_NETS[*]-}" != "" ]; then
     for port in ${IN_TCP_PORTS[@]+"${IN_TCP_PORTS[@]}"}; do
       for net in ${LAN_NETS[@]+"${LAN_NETS[@]}"}; do
@@ -491,12 +495,15 @@ start() {
     done
   fi
 
-  # 1a. Возвратный путь exit node: mihomo пишет ответ в TUN Meta, и пакет
-  #     должен уйти в tailnet. Без этого правила ufw с FORWARD policy DROP
-  #     съедает ответ, и соединение exit-node-клиента не устанавливается.
-  if [ -n "$TUN_IFACE" ] && [ -n "$TS_IFACE" ]; then
-    iptables -w 5 -A "$FWD_CHAIN" -i "$TUN_IFACE" -o "$TS_IFACE" \
-      -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  # 1a. Возвратный путь клиентам VPN и tailnet: mihomo пишет ответ в TUN Meta,
+  #     и пакет должен уйти в ft-wg0/wdtt0/tailscale0. Без этого ufw с FORWARD
+  #     policy DROP съедает ответ. Для FreeTurn это критично: PostUp-правила
+  #     WireGuard (MASQUERADE/FORWARD) мы снимаем, и возврат обязан быть здесь.
+  if [ -n "$TUN_IFACE" ]; then
+    for if in ${VPN_IFACES[@]+"${VPN_IFACES[@]}"}; do
+      iptables -w 5 -A "$FWD_CHAIN" -i "$TUN_IFACE" -o "$if" \
+        -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    done
   fi
 
   # 1b. INVALID — до всех ACCEPT (после ответного трафика: он не INVALID).
@@ -537,7 +544,7 @@ start() {
     # 6. LAN <-> LAN: клиенты ходят через шлюз друг к другу.
     iptables -w 5 -A "$FWD_CHAIN" -i "$LAN_IFACE" -o "$LAN_IFACE" -j ACCEPT
 
-    # 7. VPN -> LAN: клиенты WDTT видят домашнюю сеть.
+    # 7. VPN -> LAN: клиенты FreeTurn (legacy WDTT) видят домашнюю сеть.
     for if in ${VPN_IFACES[@]+"${VPN_IFACES[@]}"}; do
       iptables -w 5 -A "$FWD_CHAIN" -i "$if" -o "$LAN_IFACE" -j ACCEPT
     done
@@ -552,19 +559,20 @@ start() {
     fi
   fi
 
-  # Клиенты WDTT должны ходить в main: policy-routing mihomo (table 2022)
-  # иначе заворачивает forwarded-пакеты обратно в TUN Meta. Правила 8990
-  # сносим все: при переустановке WG_SUBNET может измениться, а ip rule не
-  # умеет заменять по priority — иначе останется мусорное правило на старую
-  # подсеть (и пакеты уйдут не туда).
-  if [ -n "$WG_SUBNET" ] && { [ -d /etc/wdtt ] || ip link show wdtt0 >/dev/null 2>&1; }; then
+  # Клиенты FreeTurn (legacy WDTT) должны ходить в main: policy-routing mihomo
+  # (table 2022) иначе заворачивает forwarded-пакеты обратно в TUN Meta.
+  # Правила 8990 сносим все: при переустановке WG_SUBNET может измениться, а
+  # ip rule не умеет заменять по priority — иначе останется мусорное правило
+  # на старую подсеть (и пакеты уйдут не туда).
+  if [ -n "$WG_SUBNET" ] && { [ -d /etc/wdtt ] || [ -f /etc/wireguard/ft-wg0.conf ] \
+       || ip link show ft-wg0 >/dev/null 2>&1 || ip link show wdtt0 >/dev/null 2>&1; }; then
     while ip rule del priority 8990 2>/dev/null; do :; done
     ip rule add to "$WG_SUBNET" lookup main priority 8990
   fi
 
   # Tailnet-адреса должны резолвиться через main: иначе mihomo (table 2022)
   # уводит пакеты к 100.64.0.0/10 в TUN, и ответы exit-node-клиентам теряются.
-  # 8991 свободен: 8990 — WDTT, 8993 — WAN, 9001/9002 — mihomo.
+  # 8991 свободен: 8990 — FreeTurn (legacy WDTT), 8993 — WAN, 9001/9002 — mihomo.
   # Блок безусловный (не зависит от наличия tailscale): правило по подсети
   # безопасно и без установленного клиента, а после его установки заработает
   # без перезапуска firewall.
@@ -760,7 +768,7 @@ doctor() {
       if has_all "$in_rules" "-i $iface" "-p tcp" "--dport 7890" "-j ACCEPT"; then
         echo "OK: tcp/7890 разрешён из зоны $iface"
       else
-        echo "WARN: нет ACCEPT tcp/7890 из зоны $iface — проверьте tailscale0/wdtt0"
+        echo "WARN: нет ACCEPT tcp/7890 из зоны $iface — проверьте tailscale0/ft-wg0"
       fi
     done
     if [ -n "$LAN_IFACE" ]; then
@@ -775,7 +783,7 @@ doctor() {
           fi
         done
       else
-        echo "WARN: сервисы не открыты в LAN (LAN_CIDR пуст или публичный), доступ через tailscale/wdtt/SSH-туннель"
+        echo "WARN: сервисы не открыты в LAN (LAN_CIDR пуст или публичный), доступ через tailscale/ft-wg0/SSH-туннель"
       fi
     fi
   fi

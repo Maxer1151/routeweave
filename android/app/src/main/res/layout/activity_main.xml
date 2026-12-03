@@ -219,15 +219,6 @@
                 android:text="@string/auto_summary"
                 android:textColor="@color/colorTextSecondary"
                 android:textSize="12sp" />
-
-            <CheckBox
-                android:id="@+id/cb_trusted"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:buttonTint="@color/colorAccent"
-                android:text="@string/trusted_title"
-                android:textColor="@color/colorText"
-                android:textSize="14sp" />
         </LinearLayout>
 
         <!-- Доверенные Wi-Fi -->
@@ -550,7 +541,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="10dp"
                     android:layout_weight="1"
-                    android:text="@string/rule_mobile_wdtt"
+                    android:text="@string/rule_mobile_freeturn"
                     android:textColor="@color/colorText"
                     android:textSize="14sp" />
             </LinearLayout>
@@ -596,22 +587,22 @@
                 android:orientation="horizontal">
 
                 <Button
-                    android:id="@+id/btn_wdtt_on"
+                    android:id="@+id/btn_ft_on"
                     style="@style/ButtonPrimary"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="5dp"
                     android:layout_weight="1"
-                    android:text="@string/btn_wdtt_on" />
+                    android:text="@string/btn_ft_on" />
 
                 <Button
-                    android:id="@+id/btn_wdtt_off"
+                    android:id="@+id/btn_ft_off"
                     style="@style/ButtonDanger"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="5dp"
                     android:layout_weight="1"
-                    android:text="@string/btn_wdtt_off" />
+                    android:text="@string/btn_ft_off" />
             </LinearLayout>
 
             <LinearLayout
@@ -631,13 +622,13 @@
                     android:text="@string/btn_open_tailscale" />
 
                 <Button
-                    android:id="@+id/btn_open_wdtt"
+                    android:id="@+id/btn_open_ft"
                     style="@style/ButtonSoft"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="5dp"
                     android:layout_weight="1"
-                    android:text="@string/btn_open_wdtt" />
+                    android:text="@string/btn_open_ft" />
             </LinearLayout>
         </LinearLayout>
 
@@ -678,10 +669,58 @@
 
                 <TextView
                     style="@style/RowLabel"
-                    android:text="@string/diag_wdtt" />
+                    android:text="@string/diag_freeturn" />
 
                 <TextView
-                    android:id="@+id/tv_diag_wdtt"
+                    android:id="@+id/tv_diag_ft"
+                    style="@style/RowValue"
+                    android:text="@string/value_dash" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/RowLabel"
+                    android:text="@string/diag_external" />
+
+                <TextView
+                    android:id="@+id/tv_diag_external"
+                    style="@style/RowValue"
+                    android:text="@string/value_dash" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/RowLabel"
+                    android:text="@string/diag_overlay" />
+
+                <TextView
+                    android:id="@+id/tv_diag_overlay"
+                    style="@style/RowValue"
+                    android:text="@string/value_dash" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/RowLabel"
+                    android:text="@string/diag_vpn" />
+
+                <TextView
+                    android:id="@+id/tv_diag_vpn"
                     style="@style/RowValue"
                     android:text="@string/value_dash" />
             </LinearLayout>
@@ -735,11 +774,19 @@
             </LinearLayout>
 
             <Button
-                android:id="@+id/btn_battery"
+                android:id="@+id/btn_overlay"
                 style="@style/ButtonSoft"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
+                android:text="@string/btn_overlay_permission" />
+
+            <Button
+                android:id="@+id/btn_battery"
+                style="@style/ButtonSoft"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:text="@string/btn_configure" />
         </LinearLayout>
 

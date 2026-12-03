@@ -1,0 +1,10 @@
+# Override для хостов с VPN-сервером Routeweave (FreeTurn, ft-wg0):
+# публикует tg-ws-proxy на адресе VPN-интерфейса.
+# Подключается install.sh только при существующем ft-wg0 (legacy WDTT —
+# wdtt0):
+#   docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+# Адрес можно переопределить VPN_SERVER_IP (по умолчанию 10.66.66.1).
+services:
+  tg-ws-proxy:
+    ports:
+      - "${VPN_SERVER_IP:-10.66.66.1}:1443:1443"

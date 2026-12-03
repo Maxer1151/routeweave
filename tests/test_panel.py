@@ -108,6 +108,10 @@ def etc(tmp_path, monkeypatch):
     (etc_dir / "lists").mkdir(parents=True)
     (etc_dir / ".env").write_text(ENV_CONTENT, encoding="utf-8")
     monkeypatch.setenv("ROUTEWEAVE_ETC", str(etc_dir))
+    # Версия FreeTurn читается из временного файла, а не из /opt рабочей машины.
+    monkeypatch.setenv(
+        "ROUTEWEAVE_FREETURN_VERSION_FILE", str(etc_dir / "freeturn-version")
+    )
     for name, value in FIXED_RATE_LIMIT_ENV.items():
         monkeypatch.setenv(name, value)
     return etc_dir
@@ -720,6 +724,45 @@ def test_status_reports_config_and_tgws_state(panel):
     assert data["config"]["tg_link"] is None
     assert data["config"]["wg_subnet"] == "10.66.66.0/24"
     assert data["services"]["routeweave-tgwsproxy"] == "running"
+
+
+def test_status_reports_freeturn_service(panel):
+    data = panel.client.get("/api/status", auth=AUTH).json()
+    # Юнит FreeTurn активен по стабу run_cmd; старого ключа wdtt быть не должно.
+    assert data["services"]["free-turn-proxy"] == "active"
+    assert "wdtt" not in data["services"]
+
+
+def test_status_freeturn_service_maps_svc_active(panel, monkeypatch):
+    """Статус FreeTurn берётся из svc_active, а не из захардкоженного значения."""
+    called = []
+
+    def fake_svc_active(unit):
+        called.append(unit)
+        return "inactive" if unit == "free-turn-proxy" else "active"
+
+    monkeypatch.setattr(panel.module, "svc_active", fake_svc_active)
+    _clear_status_cache(panel.module)
+    data = panel.client.get("/api/status", auth=AUTH).json()
+    assert "free-turn-proxy" in called
+    assert data["services"]["free-turn-proxy"] == "inactive"
+
+
+def test_freeturn_version_read_from_file(etc, monkeypatch):
+    (etc / "freeturn-version").write_text("v5.0.0  \nвторая строка\n", encoding="utf-8")
+    module, client, _ = make_client(monkeypatch)
+    assert module.freeturn_version() == "v5.0.0"
+    data = client.get("/api/status", auth=AUTH).json()
+    assert data["config"]["freeturn_version"] == "v5.0.0"
+
+
+def test_freeturn_version_missing_or_empty(etc, monkeypatch):
+    module, client, _ = make_client(monkeypatch)
+    assert module.freeturn_version() == "—"
+    assert client.get("/api/status", auth=AUTH).json()["config"]["freeturn_version"] == "—"
+    # Пустой файл — тоже «—», а не пустая строка в конфиге.
+    (etc / "freeturn-version").write_text("\n", encoding="utf-8")
+    assert module.freeturn_version() == "—"
 
 
 def test_status_tg_link_with_secret(etc, monkeypatch):

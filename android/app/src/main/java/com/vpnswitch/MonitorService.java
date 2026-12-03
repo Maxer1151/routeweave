@@ -310,10 +310,8 @@ public class MonitorService extends Service {
     /**
      * Общая обработка сетевых событий. При уходе с Wi-Fi Tailscale отключается сразу,
      * не дожидаясь debounce, чтобы он не остался включённым в мобильной сети.
-     *
-     * Если в момент ухода WDTT Plus был активен на доверенной сети, он, вероятно,
-     * ушёл в свою паузу — запоминаем это, чтобы не отправлять toggle вслепую.
-     * Точная семантика паузы WDTT требует проверки на устройстве.
+     * FreeTurn не имеет авто-паузы на доверенных сетях: его останавливает
+     * обычное применение правила.
      */
     private void handleNetworkEvent(String source) {
         if (prefs == null) {
@@ -338,17 +336,6 @@ public class MonitorService extends Service {
      * сверки: если callback потерян, сверка обязана сделать то же самое.
      */
     private void handleLeftWifi(String source) {
-        prefs.setLeftWifiAt(System.currentTimeMillis());
-        VpnState vpn = NetworkUtils.detectVpn(this);
-        boolean stillActive = vpn.active && vpn.type == VpnType.WDTT;
-        if (prefs.isWdttTrusted()
-                && (prefs.isWdttActiveOnWifi() || stillActive)) {
-            // WDTT был активен на Wi-Fi и мог уйти в авто-паузу — не шлём toggle
-            // вслепую, даже если пауза наступила до/после этого события.
-            prefs.setWdttPausedOnWifi(true);
-            Log.i(TAG, "MonitorService: WDTT Plus мог уйти в паузу после Wi-Fi");
-        }
-        prefs.setWdttActiveOnWifi(false);
         VpnController.disconnectTailscale(this);
         Log.i(TAG, "MonitorService: уход с Wi-Fi (" + source
                 + "), запрошено досрочное отключение Tailscale");
@@ -390,18 +377,6 @@ public class MonitorService extends Service {
                 ? NetworkUtils.currentWifiAccess(this, kind) : NetworkUtils.WifiAccess.none();
         boolean trusted = access.trust == Logic.Trust.TRUSTED;
         VpnState vpn = NetworkUtils.detectVpn(this);
-        if (kind == NetKind.WIFI) {
-            if (!prefs.isWdttTrusted()) {
-                prefs.setWdttActiveOnWifi(false);
-            } else if (vpn.type == VpnType.WDTT) {
-                // Флаг «липкий»: после авто-паузы WDTT на Wi-Fi он должен
-                // сохраниться до ухода, иначе пауза снова потеряется.
-                prefs.setWdttActiveOnWifi(true);
-            }
-        } else {
-            // Вне Wi-Fi флаг не нужен: он относится только к уходу с Wi-Fi.
-            prefs.setWdttActiveOnWifi(false);
-        }
         boolean satisfied = Logic.ruleSatisfied(kind, vpn.active, vpn.type, trusted,
                 false, false);
         if (changed || !satisfied) {

@@ -36,7 +36,7 @@ public final class NetworkUtils {
     private static final String TAG = "VpnSwitcher";
 
     public static final String PKG_TAILSCALE = "com.tailscale.ipn";
-    public static final String PKG_WDTT = "com.wdtt.plus";
+    public static final String PKG_FREETURN = "com.freeturn.app";
 
     /* Маршруты, которые устанавливают VPN-клиенты (используются как fallback). */
     private static final byte[] TS_ROUTE_V4 = new byte[]{100, 64, 0, 0};
@@ -47,8 +47,8 @@ public final class NetworkUtils {
     };
     private static final int TS_PREFIX_V6 = 48;
 
-    private static final byte[] WDTT_ROUTE_V4 = new byte[]{10, 66, 66, 0};
-    private static final int WDTT_PREFIX_V4 = 24;
+    private static final byte[] FREETURN_ROUTE_V4 = new byte[]{10, 66, 66, 0};
+    private static final int FREETURN_PREFIX_V4 = 24;
 
     private NetworkUtils() {
     }
@@ -369,7 +369,7 @@ public final class NetworkUtils {
     /**
      * Ищет активный VPN. Сначала пытается определить владельца через getOwnerUid()
      * (API 30+), затем по адресам интерфейса и в конце — по известным маршрутам
-     * (Tailscale CGNAT/ULA, WDTT 10.66.66.0/24).
+     * (Tailscale CGNAT/ULA, FreeTurn 10.66.66.0/24).
      */
     public static VpnState detectVpn(Context context) {
         if (context == null) {
@@ -419,9 +419,9 @@ public final class NetworkUtils {
 
     /**
      * Классифицирует конкретную VPN-сеть. Если ownerUid (API 30+) дал известный
-     * пакет, тип определяется только по нему: Tailscale, WDTT или OTHER.
+     * пакет, тип определяется только по нему: Tailscale, FreeTurn или OTHER.
      * Адресные и маршрутные эвристики применяются лишь при неизвестном owner —
-     * иначе чужой VPN с похожими адресами был бы принят за Tailscale/WDTT.
+     * иначе чужой VPN с похожими адресами был бы принят за Tailscale/FreeTurn.
      */
     private static VpnState classifyVpn(Context context, ConnectivityManager cm,
                                         Network vpnNetwork) {
@@ -447,8 +447,8 @@ public final class NetworkUtils {
                                     ownerPackage = pkg;
                                     break;
                                 }
-                                if (PKG_WDTT.equals(pkg)) {
-                                    type = VpnType.WDTT;
+                                if (PKG_FREETURN.equals(pkg)) {
+                                    type = VpnType.FREETURN;
                                     ownerPackage = pkg;
                                     break;
                                 }
@@ -482,9 +482,9 @@ public final class NetworkUtils {
                 if (lp != null) {
                     boolean tailscale = linkAddressMatches(lp, TS_ROUTE_V4, TS_PREFIX_V4)
                             || linkAddressMatches(lp, TS_ROUTE_V6, TS_PREFIX_V6);
-                    boolean wdtt = linkAddressMatches(lp, WDTT_ROUTE_V4, WDTT_PREFIX_V4);
-                    if (wdtt) {
-                        type = VpnType.WDTT;
+                    boolean freeturn = linkAddressMatches(lp, FREETURN_ROUTE_V4, FREETURN_PREFIX_V4);
+                    if (freeturn) {
+                        type = VpnType.FREETURN;
                     } else if (tailscale) {
                         type = VpnType.TAILSCALE;
                     }
@@ -500,7 +500,7 @@ public final class NetworkUtils {
         // Способ 3 (fallback): известные маршруты VPN.
         if (type == VpnType.NONE) {
             boolean tailscale = false;
-            boolean wdtt = false;
+            boolean freeturn = false;
             try {
                 LinkProperties lp = cm.getLinkProperties(vpnNetwork);
                 if (lp != null) {
@@ -511,8 +511,8 @@ public final class NetworkUtils {
                                     || routeMatches(route, TS_ROUTE_V6, TS_PREFIX_V6)) {
                                 tailscale = true;
                             }
-                            if (routeMatches(route, WDTT_ROUTE_V4, WDTT_PREFIX_V4)) {
-                                wdtt = true;
+                            if (routeMatches(route, FREETURN_ROUTE_V4, FREETURN_PREFIX_V4)) {
+                                freeturn = true;
                             }
                         }
                     }
@@ -520,8 +520,8 @@ public final class NetworkUtils {
             } catch (Throwable t) {
                 Log.d(TAG, "detectVpn: маршруты недоступны: " + t);
             }
-            if (wdtt) {
-                type = VpnType.WDTT;
+            if (freeturn) {
+                type = VpnType.FREETURN;
                 method = "route";
             } else if (tailscale) {
                 type = VpnType.TAILSCALE;
@@ -604,7 +604,7 @@ public final class NetworkUtils {
 
     /**
      * Установлен ли пакет. Результат кэшируется на 45 с: UI и сервис проверяют
-     * Tailscale и WDTT несколько раз за тик, а getPackageInfo дорог. Сброс кэша —
+     * Tailscale и FreeTurn несколько раз за тик, а getPackageInfo дорог. Сброс кэша —
      * {@link #invalidateInstalledCache()} (вызывается в onResume экрана).
      */
     public static boolean isInstalled(Context context, String pkg) {
@@ -991,8 +991,8 @@ public final class NetworkUtils {
         switch (type) {
             case TAILSCALE:
                 return "Tailscale";
-            case WDTT:
-                return "WDTT Plus";
+            case FREETURN:
+                return "FreeTurn";
             case OTHER:
                 return "Другой VPN";
             case NONE:

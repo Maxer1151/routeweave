@@ -4,6 +4,6 @@ package com.vpnswitch;
 public enum VpnType {
     NONE,
     TAILSCALE,
-    WDTT,
+    FREETURN,
     OTHER
 }

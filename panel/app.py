@@ -46,6 +46,10 @@ logger = logging.getLogger("routeweave")
 
 ETC = Path(os.environ.get("ROUTEWEAVE_ETC", "/etc/routeweave"))
 ENV_FILE = ETC / ".env"
+# Версию FreeTurn пишет установщик; путь можно подменить в тестах, как ETC.
+FREETURN_VERSION_FILE = Path(
+    os.environ.get("ROUTEWEAVE_FREETURN_VERSION_FILE", "/opt/free-turn-proxy/version")
+)
 LISTS_DIR = ETC / "lists"
 ZAPRET_CONF = ETC / "zapret.conf"
 PROFILE_DIR = ETC / "zapret.d"
@@ -444,6 +448,21 @@ def svc_active(unit: str) -> str:
     result = run_cmd(["systemctl", "is-active", unit], timeout=5)
     state = (result.stdout or "").strip()
     return state if state in ("active", "inactive", "failed", "activating") else "unknown"
+
+
+def freeturn_version() -> str:
+    """Версия FreeTurn: первая строка /opt/free-turn-proxy/version.
+
+    Файла может не быть (старая установка) или он может быть нечитаем —
+    панель не должна падать из-за этого, поэтому возвращаем «—».
+    """
+    try:
+        text = FREETURN_VERSION_FILE.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return "—"
+    lines = text.splitlines()
+    version = lines[0].strip() if lines else ""
+    return version or "—"
 
 
 TGWS_STATES = {
@@ -903,6 +922,7 @@ def _status_payload() -> dict:
         "mihomo": svc_active("mihomo"),
         "zapret-nfqws": svc_active("zapret-nfqws"),
         "routeweave-firewall": svc_active("routeweave-firewall"),
+        "free-turn-proxy": svc_active("free-turn-proxy"),
         "routeweave-panel": svc_active("routeweave-panel"),
         "routeweave-tgwsproxy": tgws,
         "tailscaled": tailscale["daemon"],
@@ -921,6 +941,7 @@ def _status_payload() -> dict:
             "socks": "задан" if socks_set else "не задан (гео → напрямую)",
             "base_domain": env_value("BASE_DOMAIN") or "—",
             "wg_subnet": env_value("WG_SUBNET") or "—",
+            "freeturn_version": freeturn_version(),
             "quic_drop": env_value("QUIC_DROP", "yes"),
             "tgws_enabled": tgws_enabled(tgws),
             "tg_link_ip": tg_link_ip,

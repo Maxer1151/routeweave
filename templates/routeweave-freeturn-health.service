@@ -1,11 +1,11 @@
 [Unit]
-Description=Routeweave: монитор WDTT (счётчики wdtt0 и сессии tgws)
+Description=Routeweave: монитор FreeTurn (счётчики ft-wg0 и сессии tgws)
 After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/routeweave-wdtt-health.sh
+ExecStart=/usr/local/sbin/routeweave-freeturn-health.sh
 Nice=10
 IOSchedulingClass=idle
 NoNewPrivileges=yes
@@ -17,7 +17,11 @@ ReadWritePaths=/var/log/routeweave
 # и пишет WARNING о permission denied. Конфиг для inspect/logs не нужен;
 # PrivateTmp=yes даёт записываемый /tmp, туда и смотрит docker CLI.
 Environment=DOCKER_CONFIG=/tmp
-RestrictAddressFamilies=AF_UNIX
-CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+# `wg show` читает состояние интерфейса через netlink и требует CAP_NET_ADMIN:
+# с пустым CapabilityBoundingSet счётчики пиров всегда были нулевыми
+# (Operation not permitted). Сервис root, capability выдаём явно.
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
 RestrictSUIDSGID=yes
 LockPersonality=yes

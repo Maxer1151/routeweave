@@ -591,7 +591,7 @@ def test_lan_cidr_read_derived_and_written():
     assert 'if is_private_cidr "$__lan_cidr"; then' in text
     # Публичный NIC: явное предупреждение про доступ только через туннели.
     assert "публичный интерфейс" in text
-    assert "Tailscale/WDTT/SSH-туннель" in text
+    assert "Tailscale/FreeTurn/SSH-туннель" in text
     # Запись в свежий .env и upsert существующего (в конце списка, чтобы не
     # ломать статическую проверку "PANEL_BIND MIHOMO_API SSH_PORT").
     assert 'env_line LAN_CIDR "$LAN_CIDR"' in text
@@ -627,7 +627,7 @@ def test_ufw_lan_rules_are_guarded_by_private_check():
 
 
 def test_ip_forward_orig_captured_before_forwarding_enabled():
-    """ip_forward.orig снимается до fw-base.sh/Tailscale/WDTT.
+    """ip_forward.orig снимается до fw-base.sh/Tailscale/FreeTurn.
 
     Раньше захват стоял в ufw-разделе — после install_tailscale, чей
     `systemctl restart routeweave-firewall` уже включал ip_forward=1, и при
@@ -645,7 +645,7 @@ def test_ip_forward_orig_captured_before_forwarding_enabled():
     for needle in (
         "install_tailscale()",  # определение: внутри перезапуск firewall
         "install_tailscale || FAIL=1",
-        "install_wdtt || FAIL=1",
+        "install_freeturn || FAIL=1",
     ):
         idx = text.find(needle)
         assert idx != -1, f"не найден {needle}"

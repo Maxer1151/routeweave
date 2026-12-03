@@ -1,9 +1,9 @@
-"""Лёгкий монитор WDTT (templates/routeweave-wdtt-health.sh) без root.
+"""Лёгкий монитор FreeTurn (templates/routeweave-freeturn-health.sh) без root.
 
 Проверяется то, что нельзя увидеть статически: формат строки журнала,
 дельты счётчиков между запусками, подсчёт сессий/пиров/ошибок по логу
 tg-ws-proxy и ротация файла по размеру. Скрипт запускается с подменённым
-окружением (ROUTEWEAVE_ETC, WDTT_NET_DEV, WDTT_HEALTH_LOG, fake docker и
+окружением (ROUTEWEAVE_ETC, FT_NET_DEV, FT_HEALTH_LOG, fake wg/docker и
 systemctl в PATH), поэтому chown/chmod молча игнорируются — тест проходит
 от непривилегированного пользователя.
 """
@@ -14,9 +14,9 @@ import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = REPO_ROOT / "templates" / "routeweave-wdtt-health.sh"
-SERVICE = REPO_ROOT / "templates" / "routeweave-wdtt-health.service"
-TIMER = REPO_ROOT / "templates" / "routeweave-wdtt-health.timer"
+SCRIPT = REPO_ROOT / "templates" / "routeweave-freeturn-health.sh"
+SERVICE = REPO_ROOT / "templates" / "routeweave-freeturn-health.service"
+TIMER = REPO_ROOT / "templates" / "routeweave-freeturn-health.timer"
 INSTALL = REPO_ROOT / "install.sh"
 UNINSTALL = REPO_ROOT / "uninstall.sh"
 
@@ -28,17 +28,17 @@ TGWS_LOGS = (
 
 
 def net_dev(rx_bytes: int, tx_bytes: int, rx_packets: int = 10, tx_packets: int = 20) -> str:
-    """Содержимое /proc/net/dev с одной строкой wdtt0 (формат ядра)."""
+    """Содержимое /proc/net/dev с одной строкой ft-wg0 (формат ядра)."""
     return (
         "Inter-|   Receive                                                |  Transmit\n"
         " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets"
         " errs drop fifo colls carrier compressed\n"
-        f"  wdtt0: {rx_bytes} {rx_packets} 0 0 0 0 0 0 {tx_bytes} {tx_packets} 0 0 0 0 0 0\n"
+        f"  ft-wg0: {rx_bytes} {rx_packets} 0 0 0 0 0 0 {tx_bytes} {tx_packets} 0 0 0 0 0 0\n"
     )
 
 
 def make_env(tmp_path: Path, counters: str) -> dict:
-    """Каталоги, .env, fake /proc/net/dev, docker и systemctl."""
+    """Каталоги, .env, fake /proc/net/dev, wg, docker и systemctl."""
     etc = tmp_path / "etc"
     bin_dir = tmp_path / "bin"
     log_dir = tmp_path / "log"
@@ -50,6 +50,14 @@ def make_env(tmp_path: Path, counters: str) -> dict:
     tgws_log = tmp_path / "tgws.log"
     tgws_log.write_text(TGWS_LOGS, encoding="utf-8")
 
+    wg = bin_dir / "wg"
+    wg.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf 'priv\\tpub\\t51820\\toff\\n'\n"
+        "printf 'peer1\\t(none)\\t1.2.3.4:1000\\t10.66.66.5/32\\t%s\\t0\\t0\\toff\\n' \"$(date +%s)\"\n"
+        "printf 'peer2\\t(none)\\t1.2.3.5:1000\\t10.66.66.6/32\\t1\\t0\\t0\\toff\\n'\n",
+        encoding="utf-8",
+    )
     docker = bin_dir / "docker"
     docker.write_text(
         "#!/usr/bin/env bash\n"
@@ -69,7 +77,7 @@ def make_env(tmp_path: Path, counters: str) -> dict:
         "esac\n",
         encoding="utf-8",
     )
-    for f in (docker, systemctl):
+    for f in (wg, docker, systemctl):
         f.chmod(0o755)
 
     env = {
@@ -78,9 +86,9 @@ def make_env(tmp_path: Path, counters: str) -> dict:
         "LC_ALL": "C.UTF-8",
         "HOME": str(tmp_path),
         "ROUTEWEAVE_ETC": str(etc),
-        "WDTT_NET_DEV": str(net),
-        "WDTT_HEALTH_LOG": str(log_dir / "wdtt-health.log"),
-        "WDTT_IFACE": "wdtt0",
+        "FT_NET_DEV": str(net),
+        "FT_HEALTH_LOG": str(log_dir / "freeturn-health.log"),
+        "FT_IFACE": "ft-wg0",
         "TGWS_CONTAINER": "routeweave-tgwsproxy",
         "FAKE_TGWS_LOG": str(tgws_log),
     }
@@ -113,10 +121,10 @@ def test_first_run_writes_counters_sessions_and_peers(tmp_path):
     proc = run_monitor(env)
     assert proc.returncode == 0, proc.stderr
 
-    log = Path(env["WDTT_HEALTH_LOG"]).read_text(encoding="utf-8").splitlines()
+    log = Path(env["FT_HEALTH_LOG"]).read_text(encoding="utf-8").splitlines()
     assert len(log) == 1, log
     row = parse_line(log[0])
-    assert row["iface"] == "wdtt0"
+    assert row["iface"] == "ft-wg0"
     assert row["rx_b"] == "1000"
     assert row["tx_b"] == "2000"
     assert row["rx_p"] == "10"
@@ -124,7 +132,9 @@ def test_first_run_writes_counters_sessions_and_peers(tmp_path):
     assert row["rx_d"] == "0"
     assert row["tx_d"] == "0"
     assert row["reset"] == "0"
-    assert row["wdtt"] == "active"
+    assert row["ft"] == "active"
+    assert row["wg_peers"] == "2"
+    assert row["wg_peers_2m"] == "1"
     assert row["tgws"] == "up"
     assert row["sess_2m"] == "2"
     assert row["peers_2m"] == "2"
@@ -132,15 +142,42 @@ def test_first_run_writes_counters_sessions_and_peers(tmp_path):
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", log[0].split()[0])
 
 
+def test_log_line_has_one_wg_peers_2m_and_one_peers_2m(tmp_path):
+    env = make_env(tmp_path, net_dev(1000, 2000))
+    assert run_monitor(env).returncode == 0
+    line = Path(env["FT_HEALTH_LOG"]).read_text(encoding="utf-8").splitlines()[0]
+    # Два поля не должны называться одинаково: wg_peers_2m — handshake,
+    # peers_2m — уникальные адреса клиентов в логе tgws.
+    assert line.count(" wg_peers_2m=") == 1
+    assert line.count(" peers_2m=") == 1
+    for field in (
+        "iface=",
+        "state=",
+        "rx_b=",
+        "tx_b=",
+        "rx_p=",
+        "tx_p=",
+        "rx_d=",
+        "tx_d=",
+        "reset=",
+        "ft=",
+        "wg_peers=",
+        "tgws=",
+        "sess_2m=",
+        "err_2m=",
+    ):
+        assert line.count(field) == 1, f"{field} встречается не один раз: {line}"
+
+
 def test_second_run_reports_minute_deltas(tmp_path):
     env = make_env(tmp_path, net_dev(1000, 2000))
     assert run_monitor(env).returncode == 0
 
-    Path(env["WDTT_NET_DEV"]).write_text(net_dev(1600, 2600), encoding="utf-8")
+    Path(env["FT_NET_DEV"]).write_text(net_dev(1600, 2600), encoding="utf-8")
     proc = run_monitor(env)
     assert proc.returncode == 0, proc.stderr
 
-    log = Path(env["WDTT_HEALTH_LOG"]).read_text(encoding="utf-8").splitlines()
+    log = Path(env["FT_HEALTH_LOG"]).read_text(encoding="utf-8").splitlines()
     assert len(log) == 2, log
     row = parse_line(log[-1])
     assert row["rx_b"] == "1600"
@@ -154,10 +191,10 @@ def test_counter_reset_marks_reset(tmp_path):
     env = make_env(tmp_path, net_dev(1000, 2000))
     assert run_monitor(env).returncode == 0
 
-    Path(env["WDTT_NET_DEV"]).write_text(net_dev(100, 200), encoding="utf-8")
+    Path(env["FT_NET_DEV"]).write_text(net_dev(100, 200), encoding="utf-8")
     assert run_monitor(env).returncode == 0
 
-    row = parse_line(Path(env["WDTT_HEALTH_LOG"]).read_text(encoding="utf-8").splitlines()[-1])
+    row = parse_line(Path(env["FT_HEALTH_LOG"]).read_text(encoding="utf-8").splitlines()[-1])
     assert row["rx_d"] == "0"
     assert row["tx_d"] == "0"
     assert row["reset"] == "1"
@@ -165,14 +202,14 @@ def test_counter_reset_marks_reset(tmp_path):
 
 def test_rotation_keeps_tail_and_new_line(tmp_path):
     env = make_env(tmp_path, net_dev(1000, 2000))
-    log_path = Path(env["WDTT_HEALTH_LOG"])
+    log_path = Path(env["FT_HEALTH_LOG"])
     log_path.write_text(
         "".join(f"2026-01-01T00:0{i}:00Z rx_b={i}0 tx_b={i}0\n" for i in range(5)),
         encoding="utf-8",
     )
     assert log_path.stat().st_size > 10
 
-    proc = run_monitor(env, WDTT_HEALTH_MAX_BYTES="10", WDTT_HEALTH_KEEP_LINES="2")
+    proc = run_monitor(env, FT_HEALTH_MAX_BYTES="10", FT_HEALTH_KEEP_LINES="2")
     assert proc.returncode == 0, proc.stderr
 
     lines = log_path.read_text(encoding="utf-8").splitlines()
@@ -191,10 +228,18 @@ def test_service_and_timer_invariants():
         "ReadWritePaths=/var/log/routeweave",
         "NoNewPrivileges=yes",
         "Environment=DOCKER_CONFIG=/tmp",
-        "ExecStart=/usr/local/sbin/routeweave-wdtt-health.sh",
+        "ExecStart=/usr/local/sbin/routeweave-freeturn-health.sh",
         "Type=oneshot",
+        # `wg show` требует CAP_NET_ADMIN: с пустым bounding set счётчики
+        # пиров всегда нулевые. Ему также нужен netlink (AF_NETLINK).
+        "CapabilityBoundingSet=CAP_NET_ADMIN",
+        "AmbientCapabilities=CAP_NET_ADMIN",
+        "RestrictAddressFamilies=AF_UNIX AF_NETLINK",
     ):
         assert needle in service, f"в service нет {needle}"
+    assert not any(
+        line.strip() == "CapabilityBoundingSet=" for line in service.splitlines()
+    ), "пустой CapabilityBoundingSet ломает wg show"
 
     timer = TIMER.read_text(encoding="utf-8")
     for needle in ("OnActiveSec=60", "OnUnitActiveSec=60", "AccuracySec=5s", "Persistent=no",
@@ -204,25 +249,36 @@ def test_service_and_timer_invariants():
 
 def test_install_and_uninstall_wire_monitor():
     install = INSTALL.read_text(encoding="utf-8")
-    assert 'templates/routeweave-wdtt-health.sh"       /usr/local/sbin/routeweave-wdtt-health.sh' in install
-    assert "templates/routeweave-wdtt-health.service" in install
-    assert "templates/routeweave-wdtt-health.timer" in install
-    # Условное включение: helper проверяет wdtt0 или wdtt.service и не входит
-    # в жёсткий for-цикл проверки обязательных юнитов.
-    assert "wdtt_health_timer_enable" in install
-    helper = re.search(r"^wdtt_health_timer_enable\(\) \{.*?^\}\n", install, re.MULTILINE | re.DOTALL)
-    assert helper, "в install.sh нет wdtt_health_timer_enable"
+    assert 'templates/routeweave-freeturn-health.sh"' in install
+    assert "/usr/local/sbin/routeweave-freeturn-health.sh" in install
+    assert "templates/routeweave-freeturn-health.service" in install
+    assert "templates/routeweave-freeturn-health.timer" in install
+    # Условное включение: helper проверяет ft-wg0 или free-turn-proxy.service
+    # и не входит в жёсткий for-цикл проверки обязательных юнитов.
+    assert "freeturn_health_timer_enable" in install
+    helper = re.search(
+        r"^freeturn_health_timer_enable\(\) \{.*?^\}\n",
+        install,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert helper, "в install.sh нет freeturn_health_timer_enable"
     body = helper.group(0)
-    assert 'ip -4 addr show dev "$WDTT_IFACE"' in body
-    assert "/etc/systemd/system/wdtt.service" in body
-    assert "systemctl enable --now routeweave-wdtt-health.timer" in body
+    assert 'ip link show "$FREETURN_WG_IFACE"' in body
+    assert "/etc/systemd/system/$FREETURN_SERVICE" in body
+    assert "systemctl enable --now routeweave-freeturn-health.timer" in body
     for_line = re.search(r"^for u in [^\n]*$", install, re.MULTILINE)
-    assert for_line and "wdtt-health" not in for_line.group(0)
+    assert for_line and "freeturn-health" not in for_line.group(0)
 
     uninstall = UNINSTALL.read_text(encoding="utf-8")
-    assert "routeweave-wdtt-health.timer" in uninstall
-    assert "routeweave-wdtt-health.service" in uninstall
-    assert "/usr/local/sbin/routeweave-wdtt-health.sh" in uninstall
+    assert "routeweave-freeturn-health.timer" in uninstall
+    assert "routeweave-freeturn-health.service" in uninstall
+    assert "/usr/local/sbin/routeweave-freeturn-health.sh" in uninstall
+    assert "detect_freeturn" in uninstall
+    assert "FREETURN_PREFIX=/opt/free-turn-proxy" in uninstall
+    assert "FREETURN_WG_CONF=/etc/wireguard/ft-wg0.conf" in uninstall
+    # FreeTurn удаляется, но ufw-порт 56000/udp не закрывается.
+    assert 'do_ufw delete allow 56000' not in uninstall
+    assert "56000/udp" in uninstall
 
 
 def test_bash_syntax():
