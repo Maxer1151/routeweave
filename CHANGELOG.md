@@ -208,6 +208,13 @@
   TLS-режиме; при `TG_CF_DISABLE_TLS=true` остаётся WebSocket), накопленные
   исправления 2.5.9–2.5.12 и опциональный SOCKS5-вход (по умолчанию выключен).
   Прод-конфигурация `.env.tgws` не менялась.
+- tg-ws-proxy: образ обновлён с v2.7.0 до v2.7.3 (`sha256:6c163bea…`):
+  отмена pending upstream при отключении клиента, grace period для half-close,
+  учёт route selection в idle timeout, предупреждение о fd и освобождение
+  idle WebSocket pool, общий cooldown для DC и pool refill при 429 от Worker,
+  исправление padding >15 байт для медиа по HTTP/2, `--dc-ip` берёт последний
+  рабочий адрес. Для CF Worker можно задать `TG_CF_CONNECT_TIMEOUT=5`
+  в `.env.tgws`, чтобы сократить паузу перед fallback (по умолчанию 10 с).
 - tg-ws-proxy: `.env.tgws` при повторной установке обновляется построчно
   только по управляемым ключам (`TG_SECRET`, `BASE_DOMAIN`,
   `TG_CF_WORKER_DOMAIN`, `TG_PINNED_UPSTREAM`), ручной тюнинг (например,

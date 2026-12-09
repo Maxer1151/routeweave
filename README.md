@@ -197,7 +197,8 @@ forwarding разрешён для tailnet. Независимо от ufw вхо
 `TG_CF_WORKER_DOMAIN`, `TG_PINNED_UPSTREAM`) лежат не в общем `.env`, а в
 `/etc/routeweave/.env.tgws` (`0640 root:root`). При повторной установке
 обновляются только эти управляемые ключи; остальные строки файла — например,
-ручной сетевой тюнинг прокси вроде `TG_CF_IP` — сохраняются.
+ручной сетевой тюнинг прокси вроде `TG_CF_IP`, `TG_CF_CONNECT_TIMEOUT` —
+сохраняются.
 
 Скачанные mihomo, zashboard и FreeTurn сверяются с sha256, зашитыми в
 `install.sh`; без совпадения установка останавливается. Архивы zashboard
@@ -503,7 +504,7 @@ CF Worker описан в `docs/cf-worker-tg.md`; ключи — `BASE_DOMAIN`,
 работает как обычно.
 
 Образ запинен по digest
-(`valnesfjord/tg-ws-proxy-rs:v2.7.0@sha256:1a4d03e9…`), контейнер запускается
+(`valnesfjord/tg-ws-proxy-rs:v2.7.3@sha256:6c163bea…`), контейнер запускается
 с `read_only`, `cap_drop: ALL`, `no-new-privileges`, лимитами памяти/pids/CPU
 и ротацией логов. Порт публикуется как `${SERVER_IP}:1443:1443`, а не на
 `0.0.0.0`. Docker при этом всё равно вставляет свои правила в `DOCKER-USER`,
