@@ -678,10 +678,14 @@ mihomo. С nameserver клиент получает fake-ip `198.18.x.x`, и р�
 сниффит TLS/HTTP SNI (`sniffer`, `parse-pure-ip: true`), поэтому имя из SNI
 снова матчится в `geo-domains`/`dpi-domains`, а соединение идёт на IP,
 выбранный клиентом (`override-destination: false`). Это возвращает ChatGPT
-и YouTube, которые ломались на реальных IP в обход fake-ip. С ECH SNI
-скрыт: для таких доменов (например, `sponsor.ajay.app`) отключите DoH/ECH
-на клиенте или маршрутизируйте иначе — sniffer это ограничение не обходит.
-Отключить сниффинг целиком: `MIHOMO_SNIFFER='no'` в `/etc/routeweave/.env`.
+и YouTube, которые ломались на реальных IP в обход fake-ip. С ECH наружу
+уходит публичное имя ECH-конфига: у Cloudflare это `cloudflare-ech.com`,
+поэтому домен добавлен в `lists/geo-custom.txt` — ECH-сайты Cloudflare
+(например, `sponsor.ajay.app`) идут через SOCKS и открываются при
+включённом ECH. Это покрывает только Cloudflare ECH: у других провайдеров
+public name иной, и для них по-прежнему нужен отказ от ECH/DoH на клиенте.
+Отключить сниффинг целиком: `MIHOMO_SNIFFER='no'` в `/etc/routeweave/.env`;
+убрать ECH-маршрут — удалить строку из `geo-custom.txt`.
 
 Сервисы по tailscale-адресу: панель `http://100.x.y.z:PANEL_PORT`, zashboard
 `http://100.x.y.z:9090/ui/`, DNS `100.x.y.z:53`, mixed-proxy

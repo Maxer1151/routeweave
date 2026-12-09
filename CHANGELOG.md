@@ -260,8 +260,13 @@
   с DoH/Private DNS приходят на реальный IP, и доменные правила
   `geo-domains`/`dpi-domains` снова применяются по SNI, не подменяя адрес,
   выбранный клиентом (`override-destination: false`). ChatGPT и YouTube без
-  ECH открываются; для доменов с ECH SNI скрыт — им нужен отказ от DoH/ECH
-  на клиенте или отдельная маршрутизация.
+  ECH открываются; для остальных доменов с ECH SNI скрыт — им нужен отказ
+  от DoH/ECH на клиенте или отдельная маршрутизация.
+- Cloudflare ECH: наружу уходит публичный outer-SNI `cloudflare-ech.com`,
+  поэтому он добавлен в `lists/geo-custom.txt` и ECH-сайты Cloudflare
+  (например, SponsorBlock, `sponsor.ajay.app`) идут через SOCKS и
+  открываются при включённом ECH. Другие ECH-провайдеры с иным public name
+  так не покрываются — им по-прежнему нужен отказ от ECH/DoH на клиенте.
 - Панель: пробы `youtube_direct` и `reddit_direct` ходят через mixed-port
   mihomo, а `cf_worker` — через `SOCKS_URL` (схема `socks5h`), если он задан.
   Host-резолв через MagicDNS отдаёт fake-ip `198.18.x.x`, но host-трафик не

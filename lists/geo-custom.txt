@@ -1,2 +1,5 @@
 # Custom-домены для geo (→ SOCKS): добавляются к geo.txt при обновлении.
 # Формат: +.domain.com; строка на домен; # — комментарий.
+# cloudflare-ech.com — публичный outer-SNI Cloudflare ECH: без маршрутизации
+# в SOCKS ECH-сайты (например, SponsorBlock) уходят в DIRECT и не открываются.
++.cloudflare-ech.com
