@@ -46,6 +46,12 @@ PROBES="${GUARD_PROBE:-yes}"
 PROBE_PING_HOST="${GUARD_PROBE_PING_HOST:-1.1.1.1}"
 PROBE_PLAIN_URL="${GUARD_PROBE_PLAIN_URL:-https://ya.ru/}"
 PROBE_DPI_URL="${GUARD_PROBE_DPI_URL:-https://www.youtube.com/generate_204}"
+# Пробы HTTP идут только через mixed-port mihomo. Host резолвит имена через
+# MagicDNS и получает fake-ip 198.18.x.x, но host-трафик не перехватывается
+# TUN (ip rule только для iif Meta): прямое соединение на fake-ip уходит в
+# LAN-шлюз и висит до таймаута. Через mixed-port mihomo применяет доменные
+# правила — direct+zapret для dpi-доменов, как у LAN-клиентов.
+PROBE_PROXY="${GUARD_PROBE_PROXY:-http://127.0.0.1:7890}"
 # Адрес, через который проверяется десинк: домен из dpi.txt, который DPI
 # блокирует, а nfqws пробивает, с предсказуемым ответом 2xx/3xx. Discord не
 # годится: DPI пропускает его нестабильно, счётчик неудач скачет, и guard
@@ -132,6 +138,16 @@ https_url_ok() {
   esac
 }
 
+# Прокси для проб — только http(s)-URL: значение из guard.env подставляется
+# одним аргументом к curl --proxy, поэтому флагом или лишней опцией оно стать
+# не может.
+http_proxy_ok() {
+  case "$1" in
+    http://?*|https://?*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 if ! https_url_ok "$PROBE_PLAIN_URL"; then
   warn "GUARD_PROBE_PLAIN_URL='$PROBE_PLAIN_URL' не https-URL — беру https://ya.ru/"
   PROBE_PLAIN_URL="https://ya.ru/"
@@ -139,6 +155,10 @@ fi
 if ! https_url_ok "$PROBE_DPI_URL"; then
   warn "GUARD_PROBE_DPI_URL='$PROBE_DPI_URL' не https-URL — беру https://www.youtube.com/generate_204"
   PROBE_DPI_URL="https://www.youtube.com/generate_204"
+fi
+if ! http_proxy_ok "$PROBE_PROXY"; then
+  warn "GUARD_PROBE_PROXY='$PROBE_PROXY' не http(s)-URL — беру http://127.0.0.1:7890"
+  PROBE_PROXY="http://127.0.0.1:7890"
 fi
 
 # Хост ping — только буквы, цифры, точка, дефис, двоеточие: значение из
@@ -544,9 +564,12 @@ mihomo_ok() {
 
 # http_code_ok <url> — curl вернул 2xx/3xx. Код печатается в stdout через
 # -w '%{http_code}', поэтому берём последнюю строку вывода и режем пробелы.
+# Запрос идёт через PROBE_PROXY (mixed-port mihomo): host-резолв даёт fake-ip,
+# и прямой запрос не покидает LAN (см. комментарий к PROBE_PROXY).
 http_code_ok() {
   local code
-  probe curl --max-time 8 -sS -o /dev/null -w '%{http_code}' --url "$1"
+  probe curl --max-time 8 -sS --proxy "$PROBE_PROXY" -o /dev/null \
+    -w '%{http_code}' --url "$1"
   [ "$PROBE_RC" -eq 0 ] || return 1
   code="$(printf '%s\n' "$PROBE_OUT" | tail -n 1)"
   code="${code//[[:space:]]/}"
@@ -572,6 +595,15 @@ probe_cycle() {
 
   if [ "$PROBES" = "no" ]; then
     PROBE_STATE=off
+    return 0
+  fi
+  # HTTP-пробы идут через mixed-port mihomo: без него host-путь на fake-ip не
+  # работает, и «поломка» была бы ложной. Неактивный mihomo не повод трогать
+  # zapret-nfqws — сначала должен подняться сам прокси.
+  probe systemctl is-active --quiet mihomo
+  if [ "$PROBE_RC" -ne 0 ]; then
+    PROBE_STATE=skip
+    PROBE_SKIP_REASON="mihomo.service не active (rc=$PROBE_RC) — mixed-port $PROBE_PROXY недоступен"
     return 0
   fi
   # Пробы имеют смысл только при живом nfqws: без него TCP 80/443 не идёт

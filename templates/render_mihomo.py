@@ -25,6 +25,10 @@
     зацикливается, а DNS на loopback перестаёт отвечать. Оставляйте `no`
     только для отладки: WAN-доступ от него не зависит (метка 0x200000 и
     `ip rule` 8993).
+  * MIHOMO_SNIFFER=no — выключить TLS/HTTP sniffer (по умолчанию включён).
+    Клиент с DoH приходит на реальный IP мимо fake-ip; sniffer достаёт имя
+    из SNI, и доменные правила geo/dpi/ru применяются без переразрешения
+    адреса. ECH SNI не раскрывает — это ограничение, а не ошибка.
 
 Коды возврата: 0 — успех, 1 — ошибка разбора/записи, 2 — ошибка аргументов
 (argparse).
@@ -456,6 +460,34 @@ def main(argv=None) -> int:
     # трафик шлюза заворачивается в TUN и зацикливается.
     allow_lan = parse_flag(data, "MIHOMO_ALLOW_LAN", default=False)
     auto_redirect = parse_flag(data, "MIHOMO_AUTO_REDIRECT", default=True)
+    sniffer = parse_flag(data, "MIHOMO_SNIFFER", default=True)
+
+    # Sniffer — независимая секция: клиенты с DoH/Private DNS получают
+    # настоящий IP и идут мимо fake-ip, но TLS/HTTP SNI позволяет применить
+    # доменные правила geo-domains/dpi-domains. parse-pure-ip нужен как раз
+    # для потоков на «чистый» IP без DNS-маппинга.
+    #
+    # override-destination: false обязателен: правила матчатся по sniffed
+    # Host, но соединение идёт на исходный IP клиента. Переразрешение имени
+    # на шлюзе может выбрать другой edge (у ChatGPT их несколько, и не каждый
+    # пускает этот выход), что даёт 403 «Unable to load site». Сохраняем
+    # выбор клиента. ECH SNI не раскрывает — для таких доменов sniffer
+    # бесполезен, это ограничение протокола.
+    sniffer_section = {}
+    if sniffer:
+        sniffer_section = {
+            "sniffer": {
+                "enable": True,
+                "parse-pure-ip": True,
+                "override-destination": False,
+                "sniff": {
+                    "TLS": {"ports": [443, 8443]},
+                    # QUIC не сниффим: UDP/443 режется firewall, а UDP идёт
+                    # мимо политики mihomo (auto-redirect только для TCP).
+                    "HTTP": {"ports": [80, "8080-8880"]},
+                },
+            }
+        }
 
     secret = (data.get("MIHOMO_SECRET") or "").strip()
     if not secret:
@@ -497,6 +529,7 @@ def main(argv=None) -> int:
             "strict-route": False,
             "mtu": tun_mtu,
         },
+        **sniffer_section,
         "dns": {
             "enable": True,
             "listen": f"{dns_bind}:53",

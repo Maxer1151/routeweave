@@ -1539,15 +1539,18 @@ def test_zapret_warnings_duplicate_between_profile_lists(panel):
     ]
 
 
-def test_probe_reddit_direct(panel, monkeypatch):
-    requests = []
+class FakeProbeResponse:
+    def __init__(self, status_code):
+        self.status_code = status_code
 
-    class FakeResponse:
-        status_code = 200
+
+def install_fake_probe_httpx(module, monkeypatch, status_code=200):
+    """Подменяет httpx.Client: запоминает аргументы конструктора и запросы."""
+    calls = {"client": [], "get": []}
 
     class FakeClient:
         def __init__(self, *args, **kwargs):
-            pass
+            calls["client"].append({"args": args, "kwargs": kwargs})
 
         def __enter__(self):
             return self
@@ -1556,18 +1559,82 @@ def test_probe_reddit_direct(panel, monkeypatch):
             return False
 
         def get(self, url, **kwargs):
-            requests.append((url, kwargs))
-            return FakeResponse()
+            calls["get"].append((url, kwargs))
+            return FakeProbeResponse(status_code)
 
-    monkeypatch.setattr(panel.module.httpx, "Client", FakeClient)
+    monkeypatch.setattr(module.httpx, "Client", FakeClient)
+    return calls
+
+
+def test_probe_reddit_direct(panel, monkeypatch):
+    calls = install_fake_probe_httpx(panel.module, monkeypatch, status_code=200)
 
     result = panel.module.probe_reddit_direct()
 
     assert result["ok"] is True
     assert "HTTP 200" in result["detail"]
-    assert "direct+zapret" in result["detail"]
-    assert requests == [("https://www.reddit.com/", {"follow_redirects": False})]
+    assert "mihomo→direct+zapret" in result["detail"]
+    assert calls["client"] == [
+        {"args": (), "kwargs": {"proxy": "http://127.0.0.1:7890", "timeout": 10}}
+    ]
+    assert calls["get"] == [("https://www.reddit.com/", {"follow_redirects": False})]
     assert panel.module.PROBES["reddit_direct"] is panel.module.probe_reddit_direct
+
+
+def test_probe_youtube_direct(panel, monkeypatch):
+    calls = install_fake_probe_httpx(panel.module, monkeypatch, status_code=204)
+
+    result = panel.module.probe_youtube_direct()
+
+    assert result["ok"] is True
+    assert "HTTP 204" in result["detail"]
+    assert "mihomo→direct+zapret" in result["detail"]
+    assert calls["client"] == [
+        {"args": (), "kwargs": {"proxy": "http://127.0.0.1:7890", "timeout": 10}}
+    ]
+    assert calls["get"] == [
+        ("https://www.youtube.com/generate_204", {"follow_redirects": False})
+    ]
+    assert panel.module.PROBES["youtube_direct"] is panel.module.probe_youtube_direct
+
+
+def test_probe_worker_without_socks_uses_direct_path(panel, monkeypatch):
+    monkeypatch.setitem(panel.module.ENV, "BASE_DOMAIN", "worker.example")
+    monkeypatch.setitem(panel.module.ENV, "SOCKS_URL", "")
+    calls = install_fake_probe_httpx(panel.module, monkeypatch, status_code=200)
+
+    result = panel.module.probe_worker()
+
+    assert result["ok"] is True
+    assert result["detail"] == "HTTP 200 от https://worker.example/"
+    assert "через SOCKS" not in result["detail"]
+    assert calls["client"] == [{"args": (), "kwargs": {"proxy": None, "timeout": 8}}]
+    assert calls["get"] == [("https://worker.example/", {"follow_redirects": False})]
+    assert panel.module.PROBES["cf_worker"] is panel.module.probe_worker
+
+
+def test_probe_worker_with_socks_goes_through_exit_proxy(panel, monkeypatch):
+    # 426 от Worker — нормальный ответ живого сервиса: это не ошибка пробы.
+    monkeypatch.setitem(panel.module.ENV, "BASE_DOMAIN", "worker.example")
+    monkeypatch.setitem(
+        panel.module.ENV, "SOCKS_URL", "socks://demo:demo@proxy.invalid:1080"
+    )
+    calls = install_fake_probe_httpx(panel.module, monkeypatch, status_code=426)
+
+    result = panel.module.probe_worker()
+
+    assert result["ok"] is True
+    assert result["detail"] == "HTTP 426 от https://worker.example/ (через SOCKS)"
+    assert calls["client"] == [
+        {
+            "args": (),
+            "kwargs": {
+                "proxy": "socks5h://demo:demo@proxy.invalid:1080",
+                "timeout": 8,
+            },
+        }
+    ]
+    assert calls["get"] == [("https://worker.example/", {"follow_redirects": False})]
 
 
 def test_static_has_dpi_split_and_strategy_controls(panel):

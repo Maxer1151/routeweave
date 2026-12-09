@@ -609,6 +609,18 @@ def mihomo_api(path: str, method: str = "GET") -> tuple:
 
 # ---------------- Пробы ----------------
 
+def _socks_proxy_url(socks_url: str) -> str:
+    """SOCKS_URL из .env → URL для httpx с удалённым DNS.
+
+    ``socks5h`` обязателен: на хосте шлюза MagicDNS отдаёт fake-ip
+    (198.18.x.x), и локальный резолв имени дал бы адрес, по которому host-
+    трафик никуда не уходит. С ``socks5h`` имя резолвит выходной прокси.
+    """
+    parts = urlsplit(socks_url)
+    scheme = "socks5h" if parts.scheme in ("socks", "socks5", "socks5h") else parts.scheme
+    return parts._replace(scheme=scheme).geturl()
+
+
 def probe_socks_chatgpt() -> dict:
     socks_url = env_value("SOCKS_URL")
     if not socks_url:
@@ -628,9 +640,7 @@ def probe_socks_exit_ip() -> dict:
     if not socks_url:
         return {"ok": True, "detail": "нет socks — пропущено", "skipped": True}
     try:
-        parts = urlsplit(socks_url)
-        scheme = "socks5h" if parts.scheme in ("socks", "socks5", "socks5h") else parts.scheme
-        proxy = parts._replace(scheme=scheme).geturl()
+        proxy = _socks_proxy_url(socks_url)
         with httpx.Client(proxy=proxy, timeout=8) as client:
             response = client.get("https://api.ipify.org")
         return {"ok": response.status_code == 200, "detail": "exit IP: " + response.text[:64]}
@@ -639,37 +649,56 @@ def probe_socks_exit_ip() -> dict:
 
 
 def probe_youtube_direct() -> dict:
+    """YouTube: mihomo должен отправить домен по dpi-правилу в direct+zapret.
+
+    Запрос идёт через mixed-port mihomo, а не напрямую: host резолвит имена
+    через MagicDNS и получает fake-ip 198.18.x.x, но host-трафик не
+    перехватывается TUN (``ip rule`` только для ``iif Meta``). Прямое
+    соединение на fake-ip уходит в LAN и висит до таймаута, давая ложный
+    отказ. Через mixed-port mihomo применяет доменные правила ровно так же,
+    как для LAN-клиентов.
+    """
     try:
         started = time.monotonic()
-        with httpx.Client(timeout=10) as client:  # без прокси: прямой путь + zapret
+        with httpx.Client(proxy=f"http://127.0.0.1:{MIXED_PORT}", timeout=10) as client:
             response = client.get("https://www.youtube.com/generate_204", follow_redirects=False)
         elapsed = int((time.monotonic() - started) * 1000)
         return {
             "ok": response.status_code in (204, 200, 301, 302),
-            "detail": f"HTTP {response.status_code}, {elapsed} мс (direct+zapret)",
+            "detail": f"HTTP {response.status_code}, {elapsed} мс (mihomo→direct+zapret)",
         }
     except (httpx.HTTPError, OSError) as exc:
         return {
             "ok": False,
-            "detail": f"{type(exc).__name__}: {exc} — zapret не спасает или домен ушёл из списка",
+            "detail": (
+                f"{type(exc).__name__}: {exc} — zapret не спасает, домен ушёл "
+                "из списка или mihomo недоступен"
+            ),
         }
 
 
 def probe_reddit_direct() -> dict:
-    """Reddit идёт через split-профиль zapret: проверяем прямой путь."""
+    """Reddit идёт через split-профиль zapret: проверяем через mihomo.
+
+    Прямой host-запрос не годится по той же причине, что и для YouTube:
+    MagicDNS отдаёт fake-ip, а host-трафик не попадает в TUN.
+    """
     try:
         started = time.monotonic()
-        with httpx.Client(timeout=10) as client:  # без прокси: direct + split-профиль
+        with httpx.Client(proxy=f"http://127.0.0.1:{MIXED_PORT}", timeout=10) as client:
             response = client.get("https://www.reddit.com/", follow_redirects=False)
         elapsed = int((time.monotonic() - started) * 1000)
         return {
             "ok": response.status_code in (200, 301, 302, 403),
-            "detail": f"HTTP {response.status_code}, {elapsed} мс (direct+zapret)",
+            "detail": f"HTTP {response.status_code}, {elapsed} мс (mihomo→direct+zapret)",
         }
     except (httpx.HTTPError, OSError) as exc:
         return {
             "ok": False,
-            "detail": f"{type(exc).__name__}: {exc} — split-профиль не спасает или Reddit ушёл из списка",
+            "detail": (
+                f"{type(exc).__name__}: {exc} — split-профиль не спасает, "
+                "Reddit ушёл из списка или mihomo недоступен"
+            ),
         }
 
 
@@ -693,10 +722,19 @@ def probe_worker() -> dict:
     domain = env_value("BASE_DOMAIN")
     if not domain:
         return {"ok": True, "detail": "BASE_DOMAIN не задан — CF Worker не используется", "skipped": True}
+    socks_url = env_value("SOCKS_URL")
+    # CF Worker в РФ напрямую заблокирован, а host-резолв даёт fake-ip, поэтому
+    # проверяем через тот же выходной SOCKS, которым ходит tg-ws-proxy. Без
+    # SOCKS_URL остаётся прямой путь (например, на зарубежном шлюзе).
+    proxy = _socks_proxy_url(socks_url) if socks_url else None
     try:
-        with httpx.Client(timeout=8) as client:
+        with httpx.Client(proxy=proxy, timeout=8) as client:
             response = client.get(f"https://{domain}/", follow_redirects=False)
-        return {"ok": response.status_code < 500, "detail": f"HTTP {response.status_code} от https://{domain}/"}
+        via = " (через SOCKS)" if proxy else ""
+        return {
+            "ok": response.status_code < 500,
+            "detail": f"HTTP {response.status_code} от https://{domain}/{via}",
+        }
     except (httpx.HTTPError, OSError) as exc:
         return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
 

@@ -113,8 +113,20 @@ FAKES = {
         printf 'systemctl %s\\n' "$*" >> "$FAKE_CALLS"
         case "$1" in
           is-active)
-            state="$(cat "$FAKE_STATE/nfqws_active")"
-            printf '%s\\n' "$state"
+            # --quiet: без вывода, важен только код возврата (так guard
+            # проверяет mihomo).
+            if [ "$2" = --quiet ]; then
+              svc="$3"
+              quiet=1
+            else
+              svc="$2"
+              quiet=0
+            fi
+            case "$svc" in
+              mihomo|mihomo.service) state="$(cat "$FAKE_STATE/mihomo_active")" ;;
+              *) state="$(cat "$FAKE_STATE/nfqws_active")" ;;
+            esac
+            [ "$quiet" = 1 ] || printf '%s\\n' "$state"
             [ "$state" = active ] && exit 0
             exit 3
             ;;
@@ -126,6 +138,7 @@ FAKES = {
                   echo 1 > "$FAKE_STATE/mihomo_redirect"
                   echo 1 > "$FAKE_STATE/route2022"
                   echo 1 > "$FAKE_STATE/rule8993"
+                  printf 'active\\n' > "$FAKE_STATE/mihomo_active"
                 fi
                 ;;
               zapret-nfqws)
@@ -197,6 +210,7 @@ DEFAULTS = {
     "nfq_rule": "1",
     "nfq_rule_legacy": "0",
     "nfqws_active": "active",
+    "mihomo_active": "active",
     "wan_ingress": "no",
     "rule8993": "0",
     "rule8993_lookup": "main",
@@ -680,6 +694,58 @@ def test_check_probes_ok(sandbox: Sandbox):
     assert sum(1 for c in calls if c.startswith("ping ")) == 1
     assert sum(1 for c in calls if c.startswith("curl ")) == 2
     assert sandbox.mutating_calls() == []
+
+
+def test_curl_probes_go_through_mihomo_mixed_port(sandbox: Sandbox):
+    # Host-резолв даёт fake-ip 198.18.x.x, а host-трафик не перехватывается
+    # TUN: прямой curl висел бы до таймаута и давал ложный отказ.
+    res = sandbox.run("check")
+
+    assert res.returncode == 0, res.stderr
+    curls = [c for c in probe_calls(sandbox) if c.startswith("curl ")]
+    assert len(curls) == 2
+    for call in curls:
+        assert "--proxy http://127.0.0.1:7890" in call
+
+
+def test_probe_proxy_env_override(sandbox: Sandbox):
+    res = sandbox.run("check", GUARD_PROBE_PROXY="http://127.0.0.1:9999")
+
+    assert res.returncode == 0, res.stderr
+    assert "GUARD_PROBE_PROXY" not in res.stderr
+    curls = [c for c in probe_calls(sandbox) if c.startswith("curl ")]
+    assert len(curls) == 2
+    for call in curls:
+        assert "--proxy http://127.0.0.1:9999" in call
+        assert "127.0.0.1:7890" not in call
+
+
+def test_invalid_probe_proxy_falls_back_to_default(sandbox: Sandbox):
+    res = sandbox.run("check", GUARD_PROBE_PROXY="socks5://127.0.0.1:7890")
+
+    assert res.returncode == 0, res.stderr
+    assert "не http(s)-URL" in res.stderr
+    assert "http://127.0.0.1:7890" in res.stderr
+    curls = [c for c in probe_calls(sandbox) if c.startswith("curl ")]
+    assert len(curls) == 2
+    for call in curls:
+        assert "--proxy http://127.0.0.1:7890" in call
+        assert "socks5://" not in call
+
+
+def test_probes_skipped_when_mihomo_inactive(sandbox: Sandbox):
+    # Без mixed-port HTTP-пробы бессмысленны, а nfqws тут не при чём:
+    # ложный рестарт очереди недопустим.
+    sandbox.set("mihomo_active", "inactive")
+
+    checked = sandbox.run("check")
+    repaired = sandbox.run("repair")
+
+    assert checked.returncode == 0, checked.stderr
+    assert "пропуск: mihomo.service не active" in checked.stdout
+    assert probe_calls(sandbox) == []
+    assert repaired.returncode == 0, repaired.stderr
+    assert "systemctl restart zapret-nfqws" not in sandbox.mutating_calls()
 
 
 def test_default_dpi_probe_is_youtube_generate_204(sandbox: Sandbox):

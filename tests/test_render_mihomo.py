@@ -473,6 +473,34 @@ def test_auto_redirect_garbage_is_on_and_warns(tmp_path):
     assert cfg["tun"]["auto-redirect"] is True
 
 
+def test_sniffer_enabled_by_default(tmp_path):
+    sniffer = load_ok(tmp_path)["sniffer"]
+    assert sniffer["enable"] is True
+    assert sniffer["parse-pure-ip"] is True
+    # false обязателен: правила матчатся по SNI, но соединение идёт на IP
+    # клиента; переразрешение может дать другой edge и 403.
+    assert sniffer["override-destination"] is False
+    assert 443 in sniffer["sniff"]["TLS"]["ports"]
+    assert 8443 in sniffer["sniff"]["TLS"]["ports"]
+    assert 80 in sniffer["sniff"]["HTTP"]["ports"]
+    assert "8080-8880" in sniffer["sniff"]["HTTP"]["ports"]
+    # QUIC не сниффим: UDP/443 режется firewall и идёт мимо политики.
+    assert "QUIC" not in sniffer["sniff"]
+
+
+def test_sniffer_disabled_by_env_omits_section(tmp_path):
+    cfg = load_ok(tmp_path, "MIHOMO_SNIFFER=no\n")
+    assert "sniffer" not in cfg
+
+
+def test_sniffer_garbage_is_on_and_warns(tmp_path):
+    proc, out_file = run_render(tmp_path, "MIHOMO_SNIFFER=maybe\n")
+    assert proc.returncode == 0, proc.stderr
+    assert "MIHOMO_SNIFFER" in proc.stderr
+    cfg = yaml.safe_load(out_file.read_text(encoding="utf-8"))
+    assert cfg["sniffer"]["enable"] is True
+
+
 def test_tun_mtu_default_and_custom(tmp_path):
     assert load_ok(tmp_path)["tun"]["mtu"] == 1280
     assert load_ok(tmp_path, "MIHOMO_TUN_MTU=1400\n")["tun"]["mtu"] == 1400

@@ -256,6 +256,22 @@
 
 ### Исправлено
 
+- mihomo: TLS/HTTP sniffer (`MIHOMO_SNIFFER`, по умолчанию включён) — клиенты
+  с DoH/Private DNS приходят на реальный IP, и доменные правила
+  `geo-domains`/`dpi-domains` снова применяются по SNI, не подменяя адрес,
+  выбранный клиентом (`override-destination: false`). ChatGPT и YouTube без
+  ECH открываются; для доменов с ECH SNI скрыт — им нужен отказ от DoH/ECH
+  на клиенте или отдельная маршрутизация.
+- Панель: пробы `youtube_direct` и `reddit_direct` ходят через mixed-port
+  mihomo, а `cf_worker` — через `SOCKS_URL` (схема `socks5h`), если он задан.
+  Host-резолв через MagicDNS отдаёт fake-ip `198.18.x.x`, но host-трафик не
+  перехватывается TUN: прямой запрос уходил в LAN-шлюз и висел до таймаута,
+  хотя через mihomo и SOCKS те же сайты отвечали. Раньше пробы давали ложные
+  `ConnectTimeout`.
+- Сторож: функциональные пробы `curl` идут через mixed-port mihomo
+  (`GUARD_PROBE_PROXY`, по умолчанию `http://127.0.0.1:7890`), а при
+  неактивном `mihomo` пропускаются. Раньше прямой `curl` из-за fake-ip
+  всегда падал, и сторож зря перезапускал `zapret-nfqws`.
 - Установка без WDTT: `docker-compose.yml` больше не публикует `1443` на
   `10.66.66.1`. Второй bind вынесен в `docker-compose.wdtt.yml`, который
   `install.sh` подключает только при существующем `wdtt0`; иначе Docker падал
