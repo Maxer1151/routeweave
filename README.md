@@ -157,6 +157,8 @@ forwarding разрешён для tailnet. Независимо от ufw вхо
 | `MIHOMO_AUTO_REDIRECT` | `yes` по умолчанию: auto-redirect mihomo перехватывает локальный TCP (nft redirect в mixed-port). `no` — только для отладки: ломает локальный TCP/DNS (трафик шлюза зацикливается), WAN-доступу не нужен |
 | `MIHOMO_TUN_MTU` | MTU TUN mihomo, по умолчанию `1280`; допустимо 576..9000 |
 | `DNS_BIND` | Адрес DNS-листенера mihomo (порт 53), по умолчанию `0.0.0.0:53`: DNS нужен LAN, `ft-wg0` и Tailscale MagicDNS (форвардит на `127.0.0.1:53`). Явный IP ограничивает листенер и может сломать loopback-резолв; доступ из WAN закрывает firewall |
+| `DNS_PRIMARY` | Первичный апстрим DNS mihomo (только IPv4), по умолчанию `9.9.9.9` (Quad9); пусто или отсутствие ключа = дефолт. Попадает в `nameserver` и `default-nameserver` |
+| `DNS_SECONDARY` | Необязательный вторичный апстрим DNS mihomo (только IPv4); пусто = вторичного нет. Добавляется в `nameserver`; при совпадении с первичным остаётся один адрес, `default-nameserver` всегда содержит только первичный |
 | `SSH_PORT` | Порт SSH хоста, по умолчанию `22`; 1..65535. Используется правилом firewall и подсказками панели |
 | `MIHOMO_SECRET` | Секрет API mihomo; генерируется установщиком |
 | `BASE_DOMAIN` | Домен CF Worker для tg-ws-proxy |
@@ -219,7 +221,8 @@ zapret и FreeTurn он не отключает.
 multi-worker не поддерживается. Юнит ограничен `MemoryMax=256M` и `TasksMax=64`.
 Панель работает от системного пользователя `routeweave`, а привилегированные
 действия (перезапуск mihomo/zapret/панели, обновление списков, управление tgws,
-запись стратегий zapret) выполняются через `sudo -n` строго по allowlist из
+запись стратегий zapret, настройка DNS mihomo) выполняются через `sudo -n`
+строго по allowlist из
 `/etc/sudoers.d/routeweave-panel` — без wildcard.
 
 Проверка `Host` идёт до аутентификации: разрешены только `SERVER_IP`,
@@ -274,6 +277,23 @@ custom-списки, `dpi.txt` и `dpi-split.txt`. Zashboard панель не �
 необязательные `AUTOTTL_ARG`/`TTL_ARG`), сохраняя комментарии, права и
 владельца. API: `GET /api/zapret/profiles`, `PUT /api/zapret/profiles/{default|name}`,
 `POST /api/zapret/apply`.
+
+В секции «Конфигурация» есть карточка **«DNS шлюза»**: поля первичного
+(обязательно, по умолчанию `9.9.9.9`) и вторичного (необязательно)
+IPv4-апстрима mihomo, статус и кнопка «Сохранить DNS». `GET /api/dns`
+возвращает текущие значения из `.env`, `PUT /api/dns` принимает JSON
+`{"primary":"9.9.9.9","secondary":""}` (тело не больше 1 КБ), строго проверяет
+IPv4 и вызывает root-helper `/usr/local/sbin/routeweave-dns-set.sh --primary …
+--secondary …`. Панель сама `.env` и `config.yaml` не пишет: helper валидирует
+аргументы, атомарно меняет только `DNS_PRIMARY`/`DNS_SECONDARY` через `awk`
+(остальные строки и комментарии сохраняются, права и владелец — тоже),
+перегенерирует `config.yaml` root-owned копией
+`/opt/routeweave-panel/render_mihomo.py`, выставляет `0600 root:root` и
+перезапускает `mihomo`. Если перезапуск не удался, helper возвращает оба
+файла из резервных копий и повторяет перезапуск; ошибка возвращается в
+панель с кодом `502`. Запись `config.yaml` в `render_mihomo.py` проверяет
+`DNS_PRIMARY`/`DNS_SECONDARY` так же строго (IPv4, без ведущих нулей,
+доменов, IPv6 и инъекций).
 
 Пересечение `dpi.txt` и списка профиля — штатное состояние: hostlist default
 строится из `dpi.txt` минус домены профилей (равные и поддомены), поэтому

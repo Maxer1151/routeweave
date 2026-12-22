@@ -431,6 +431,69 @@ def test_bind_invalid_fails(tmp_path, value):
     assert not out_file.exists()
 
 
+def test_dns_upstream_defaults_to_quad9(tmp_path):
+    cfg = load_ok(tmp_path)
+    assert cfg["dns"]["nameserver"] == ["9.9.9.9"]
+    assert cfg["dns"]["default-nameserver"] == ["9.9.9.9"]
+
+
+def test_dns_upstream_empty_values_use_default(tmp_path):
+    cfg = load_ok(tmp_path, "DNS_PRIMARY=''\nDNS_SECONDARY=''\n")
+    assert cfg["dns"]["nameserver"] == ["9.9.9.9"]
+    assert cfg["dns"]["default-nameserver"] == ["9.9.9.9"]
+
+
+def test_dns_upstream_primary_and_secondary(tmp_path):
+    cfg = load_ok(
+        tmp_path, "DNS_PRIMARY='1.1.1.1'\nDNS_SECONDARY='1.0.0.1'\n"
+    )
+    assert cfg["dns"]["nameserver"] == ["1.1.1.1", "1.0.0.1"]
+    # default-nameserver всегда только первичный.
+    assert cfg["dns"]["default-nameserver"] == ["1.1.1.1"]
+
+
+def test_dns_upstream_only_primary(tmp_path):
+    cfg = load_ok(tmp_path, "DNS_PRIMARY='8.8.8.8'\n")
+    assert cfg["dns"]["nameserver"] == ["8.8.8.8"]
+    assert cfg["dns"]["default-nameserver"] == ["8.8.8.8"]
+
+
+def test_dns_upstream_only_secondary(tmp_path):
+    cfg = load_ok(tmp_path, "DNS_SECONDARY='8.8.4.4'\n")
+    assert cfg["dns"]["nameserver"] == ["9.9.9.9", "8.8.4.4"]
+    assert cfg["dns"]["default-nameserver"] == ["9.9.9.9"]
+
+
+def test_dns_upstream_same_primary_and_secondary_deduped(tmp_path):
+    cfg = load_ok(
+        tmp_path, "DNS_PRIMARY='9.9.9.9'\nDNS_SECONDARY='9.9.9.9'\n"
+    )
+    assert cfg["dns"]["nameserver"] == ["9.9.9.9"]
+    assert cfg["dns"]["default-nameserver"] == ["9.9.9.9"]
+
+
+@pytest.mark.parametrize("key", ["DNS_PRIMARY", "DNS_SECONDARY"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "9.9.9.9;id",
+        "dns.example.com",
+        "::1",
+        "999.1.1.1",
+        "1.2.3",
+        "01.2.3.4",
+        " 9.9.9.9",
+        "9.9.9.9 ",
+    ],
+)
+def test_dns_upstream_invalid_fails(tmp_path, key, value):
+    proc, out_file = run_render(tmp_path, f"{key}='{value}'\n")
+    assert proc.returncode == 1, proc.stderr
+    assert key in proc.stderr
+    assert "ожидается IPv4-адрес" in proc.stderr
+    assert not out_file.exists(), "при ошибке конфиг писать нельзя"
+
+
 def test_allow_lan_off_by_default(tmp_path):
     cfg = load_ok(tmp_path)
     assert cfg["allow-lan"] is False

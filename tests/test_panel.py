@@ -1648,3 +1648,250 @@ def test_static_has_dpi_split_and_strategy_controls(panel):
     assert "'dpi-split'" in js
     assert "reddit_direct" in js
     assert "zapretProfiles" in js
+
+
+# ---------------- DNS шлюза ----------------
+
+def test_dns_get_defaults(panel):
+    response = panel.client.get("/api/dns", auth=AUTH)
+    assert response.status_code == 200
+    assert response.json() == {"primary": "9.9.9.9", "secondary": ""}
+
+
+def test_dns_get_reads_fresh_env_and_strips(panel):
+    write_env(
+        panel.etc,
+        ENV_CONTENT + "DNS_PRIMARY=' 1.1.1.1 '\nDNS_SECONDARY=' 1.0.0.1 '\n",
+    )
+    response = panel.client.get("/api/dns", auth=AUTH)
+    assert response.status_code == 200
+    assert response.json() == {"primary": "1.1.1.1", "secondary": "1.0.0.1"}
+
+
+def test_dns_get_empty_secondary_and_missing_primary(panel):
+    write_env(panel.etc, ENV_CONTENT + "DNS_SECONDARY='8.8.4.4'\n")
+    response = panel.client.get("/api/dns", auth=AUTH)
+    assert response.status_code == 200
+    assert response.json() == {"primary": "9.9.9.9", "secondary": "8.8.4.4"}
+
+
+def test_dns_put_valid_primary_and_secondary(panel):
+    response = panel.client.put(
+        "/api/dns",
+        json={"primary": "1.1.1.1", "secondary": "1.0.0.1"},
+        auth=AUTH,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "primary": "1.1.1.1",
+        "secondary": "1.0.0.1",
+    }
+    assert panel.calls == [
+        [
+            "sudo",
+            "-n",
+            panel.module.DNS_SET,
+            "--primary",
+            "1.1.1.1",
+            "--secondary",
+            "1.0.0.1",
+        ]
+    ]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"primary": "9.9.9.9", "secondary": ""},
+        {"primary": " 8.8.8.8 ", "secondary": "   "},
+        {"primary": "8.8.8.8"},
+    ],
+)
+def test_dns_put_empty_or_missing_secondary(panel, payload):
+    response = panel.client.put("/api/dns", json=payload, auth=AUTH)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert body["secondary"] == ""
+    call = next(item for item in panel.calls if panel.module.DNS_SET in item)
+    assert call[:4] == ["sudo", "-n", panel.module.DNS_SET, "--primary"]
+    assert call[5:] == ["--secondary", ""]
+
+
+def test_dns_put_invalid_json_400(panel):
+    response = panel.client.put("/api/dns", content=b"not json", auth=AUTH)
+    assert response.status_code == 400
+    assert "JSON" in response.json()["detail"]
+    assert not any(panel.module.DNS_SET in call for call in panel.calls)
+
+
+@pytest.mark.parametrize("body", [b"[]", b'"x"', b"null", b"42"])
+def test_dns_put_non_object_400(panel, body):
+    response = panel.client.put("/api/dns", content=body, auth=AUTH)
+    assert response.status_code == 400
+    assert not any(panel.module.DNS_SET in call for call in panel.calls)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"secondary": "1.0.0.1"},
+        {"primary": ""},
+        {"primary": "   "},
+        {"primary": 123},
+        {"primary": None},
+        {"primary": ["1.1.1.1"]},
+        {"primary": "999.1.1.1"},
+        {"primary": "1.2.3"},
+        {"primary": "01.2.3.4"},
+        {"primary": "::1"},
+        {"primary": "dns.example.com"},
+        {"primary": "9.9.9.9;id"},
+        {"primary": "1.1.1.1", "secondary": 1},
+        {"primary": "1.1.1.1", "secondary": None},
+        {"primary": "1.1.1.1", "secondary": "bad"},
+        {"primary": "1.1.1.1", "secondary": "::1"},
+        {"primary": "1.1.1.1", "secondary": "999.1.1.1"},
+        {"primary": "1.1.1.1", "secondary": "1.2.3"},
+        {"primary": "1.1.1.1", "secondary": "1.1.1.01"},
+    ],
+)
+def test_dns_put_rejects_invalid_payload(panel, payload):
+    response = panel.client.put("/api/dns", json=payload, auth=AUTH)
+
+    assert response.status_code == 400, response.text
+    assert not any(panel.module.DNS_SET in call for call in panel.calls)
+
+
+def test_dns_put_error_details_name_key(panel):
+    response = panel.client.put(
+        "/api/dns", json={"primary": "9.9.9.9;id"}, auth=AUTH
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "DNS_PRIMARY: ожидается IPv4-адрес"
+
+    response = panel.client.put(
+        "/api/dns",
+        json={"primary": "1.1.1.1", "secondary": "dns.example.com"},
+        auth=AUTH,
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "DNS_SECONDARY: ожидается IPv4-адрес"
+
+
+def test_dns_put_body_limit_413(panel):
+    response = panel.client.put(
+        "/api/dns", content=b"{" + b" " * 1024 + b"}", auth=AUTH
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Тело запроса больше 1 КБ"
+    assert not any(panel.module.DNS_SET in call for call in panel.calls)
+
+
+def test_dns_put_chunked_body_limit_413(panel):
+    def chunks():
+        for _ in range(3):
+            yield b"a" * 600
+
+    response = panel.client.put("/api/dns", content=chunks(), auth=AUTH)
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Тело запроса больше 1 КБ"
+    assert not any(panel.module.DNS_SET in call for call in panel.calls)
+
+
+def test_dns_put_helper_failure_502(etc, monkeypatch):
+    def failing(args, timeout=60):
+        if any("routeweave-dns-set.sh" in arg for arg in args):
+            return subprocess.CompletedProcess(args, 1, "", "helper: bad dns")
+        return default_handler(args, timeout)
+
+    _module, client, _ = make_client(monkeypatch, handler=failing)
+    response = client.put(
+        "/api/dns", json={"primary": "1.1.1.1", "secondary": ""}, auth=AUTH
+    )
+
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert "Не удалось применить DNS" in detail
+    assert "helper: bad dns" in detail
+
+
+def test_dns_status_config_and_cache_reset(etc, monkeypatch):
+    def handler(args, timeout=60):
+        if any("routeweave-dns-set.sh" in arg for arg in args):
+            write_env(
+                etc,
+                ENV_CONTENT
+                + "DNS_PRIMARY='1.1.1.1'\nDNS_SECONDARY='1.0.0.1'\n",
+            )
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return default_handler(args, timeout)
+
+    _module, client, _ = make_client(monkeypatch, handler=handler)
+
+    first = client.get("/api/status", auth=AUTH)
+    assert first.status_code == 200
+    cfg = first.json()["config"]
+    assert cfg["dns_primary"] == "9.9.9.9"
+    assert cfg["dns_secondary"] == ""
+
+    put = client.put(
+        "/api/dns",
+        json={"primary": "1.1.1.1", "secondary": "1.0.0.1"},
+        auth=AUTH,
+    )
+    assert put.status_code == 200, put.text
+
+    second = client.get("/api/status", auth=AUTH)
+    assert second.status_code == 200
+    cfg2 = second.json()["config"]
+    assert cfg2["dns_primary"] == "1.1.1.1"
+    assert cfg2["dns_secondary"] == "1.0.0.1"
+
+
+def test_dns_card_static_assets(panel):
+    html = panel.client.get("/", auth=AUTH).text
+    js = panel.client.get("/static/app.js", auth=AUTH).text
+
+    for token in (
+        'id="dns-card"',
+        'id="dns-primary"',
+        'id="dns-secondary"',
+        'id="dns-save"',
+        'id="dns-state"',
+        'placeholder="9.9.9.9"',
+        'placeholder="необязательно"',
+        'inputmode="decimal"',
+        'autocomplete="off"',
+        'spellcheck="false"',
+        'maxlength="15"',
+        'aria-describedby="dns-state"',
+        'role="status"',
+        "Сохранить DNS",
+    ):
+        assert token in html, token
+    assert html.index('id="dns-card"') < html.index("Zashboard")
+
+    card = html[html.index('id="dns-card"') : html.index("Zashboard")]
+    assert "required" in card
+    assert "inline" not in card
+    assert "onclick=" not in card
+    assert "style=" not in card
+    assert card.count("aria-describedby") >= 2
+
+    for token in (
+        "/api/dns",
+        "API.dns",
+        "loadDns",
+        "saveDns",
+        "dns_primary",
+        "dns_secondary",
+        "DNS шлюза",
+    ):
+        assert token in js, token
+    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert forbidden not in js

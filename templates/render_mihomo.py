@@ -17,6 +17,12 @@
     предупреждением: API окажется доступен из WAN.
   * DNS_BIND — адрес DNS-листенера (по умолчанию 0.0.0.0:53: DNS нужен и
     LAN, и `127.0.0.1` — через него резолвит Tailscale MagicDNS, и ft-wg0).
+  * DNS_PRIMARY — первичный апстрим DNS mihomo (только IPv4, по умолчанию
+    9.9.9.9 — Quad9). Пустое значение/отсутствие ключа = дефолт.
+  * DNS_SECONDARY — необязательный вторичный апстрим DNS mihomo (только
+    IPv4; пусто = вторичного нет). Если совпадает с первичным, в
+    nameserver попадает один адрес. `default-nameserver` всегда содержит
+    только первичный.
   * MIHOMO_ALLOW_LAN=yes — включить allow-lan (по умолчанию false: mixed-port
     слушает только доверенные адреса, доступ из LAN не открывается сам).
   * MIHOMO_TUN_MTU — MTU TUN (по умолчанию 1280, допустимо 576..9000).
@@ -76,6 +82,9 @@ DEFAULT_BIND = "127.0.0.1"
 # Tailscale MagicDNS форвардит на 127.0.0.1:53. Привязка к SERVER_IP ломала
 # loopback-резолв и DNS шлюза. Доступ из WAN закрывает ROUTEWEAVE-IN.
 DEFAULT_DNS_BIND = "0.0.0.0"
+# Апстрим DNS mihomo по умолчанию — Quad9. Вторичный необязателен и
+# задаётся пустым, если пользователь не указал второй адрес.
+DEFAULT_DNS_PRIMARY = "9.9.9.9"
 # MTU TUN: 1280 — минимум IPv6 и безопасное значение для инкапсуляции
 # (WireGuard/Tailscale сверху не любят 1500 без PMTU).
 DEFAULT_TUN_MTU = 1280
@@ -361,6 +370,28 @@ def resolve_bind(data: dict, key: str, what: str, default=None) -> str:
     return raw
 
 
+def parse_dns_server(data: dict, key: str, default: str = "") -> str:
+    """Строгий IPv4-апстрим DNS из .env или значение по умолчанию.
+
+    Принимаем только канонический IPv4-адрес: IPv6, домены, пробелы,
+    ведущие нули и shell-инъекции — ошибка. Пустое значение или отсутствие
+    ключа даёт ``default`` (у DNS_PRIMARY это 9.9.9.9, у DNS_SECONDARY —
+    пустая строка, то есть вторичного нет).
+    """
+    raw = data.get(key)
+    if raw is None or raw == "":
+        return default
+    try:
+        addr = ipaddress.IPv4Address(raw)
+    except ValueError:
+        raise EnvValueError(f"{key}: ожидается IPv4-адрес") from None
+    # IPv4Address в актуальных Python уже отвергает ведущие нули, но
+    # сравниваем строку целиком, чтобы исключить любые неканонические формы.
+    if str(addr) != raw:
+        raise EnvValueError(f"{key}: ожидается IPv4-адрес")
+    return raw
+
+
 def parse_tun_mtu(data: dict) -> int:
     """MIHOMO_TUN_MTU: целое 576..9000, по умолчанию 1280."""
     raw = (data.get("MIHOMO_TUN_MTU") or "").strip()
@@ -446,10 +477,18 @@ def main(argv=None) -> int:
         dns_bind = resolve_bind(
             data, "DNS_BIND", "DNS mihomo", default=DEFAULT_DNS_BIND
         )
+        dns_primary = parse_dns_server(
+            data, "DNS_PRIMARY", default=DEFAULT_DNS_PRIMARY
+        )
+        dns_secondary = parse_dns_server(data, "DNS_SECONDARY", default="")
         tun_mtu = parse_tun_mtu(data)
     except EnvValueError as exc:
         print(f"ошибка: {exc}", file=sys.stderr)
         return 1
+
+    dns_nameservers = [dns_primary]
+    if dns_secondary and dns_secondary != dns_primary:
+        dns_nameservers.append(dns_secondary)
 
     # allow-lan по умолчанию выключен: mixed-port не должен быть доступен из
     # LAN без явного согласия (MIHOMO_ALLOW_LAN=yes). WAN_INGRESS auto-redirect
@@ -537,8 +576,8 @@ def main(argv=None) -> int:
             "enhanced-mode": "fake-ip",
             "fake-ip-range": "198.18.0.1/16",
             "fake-ip-filter": fake_ip_filter,
-            "nameserver": ["9.9.9.9"],
-            "default-nameserver": ["9.9.9.9"],
+            "nameserver": dns_nameservers,
+            "default-nameserver": [dns_primary],
         },
         "proxies": proxies,
         "proxy-groups": [

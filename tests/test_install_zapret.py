@@ -94,6 +94,31 @@ def test_install_installs_template_unit_and_helper():
     assert "routeweave ALL=(root) NOPASSWD:" in sudoers
 
 
+def test_install_wires_dns_helper_and_root_owned_renderer():
+    text = INSTALL.read_text(encoding="utf-8")
+    assert "DNS_SET=/usr/local/sbin/routeweave-dns-set.sh" in text
+    preflight = text[text.index("preflight()"):text.index("# <<< pure-functions <<<")]
+    assert "templates/routeweave-dns-set.sh" in preflight
+    assert (
+        'install -m 0755 "$APP_DIR/templates/routeweave-dns-set.sh"'
+        in text
+    )
+    assert '"$DNS_SET"' in text
+
+    sudoers = text.split("write_panel_sudoers()", 1)[1].split("}", 1)[0]
+    assert "$DNS_SET" in sudoers
+    assert "восемь helper-скриптов" in sudoers
+    assert "*" not in sudoers
+
+    # Root-owned копия renderer'а ставится до chown -R root:root панели.
+    render_install = (
+        'install -m 0644 "$APP_DIR/templates/render_mihomo.py" '
+        '"$OPT_PANEL/render_mihomo.py"'
+    )
+    assert render_install in text
+    assert text.index(render_install) < text.index('chown -R root:root "$OPT_PANEL"')
+
+
 def test_install_creates_profile_dir_and_enables_instances():
     text = INSTALL.read_text(encoding="utf-8")
     assert 'install -d -m 0755 -o root -g root "$ETC/zapret.d"' in text

@@ -911,6 +911,14 @@ a:hover { text-decoration: underline; }
 .mini-title .icon { color: var(--accent); }
 .mini-text { font-size: 12.5px; color: var(--muted); margin-bottom: 11px; }
 
+.dns-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.dns-actions { margin-top: 12px; }
+.dns-actions .strategy-state { flex: 1 1 100%; }
+
 .copy-list { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .tg-open { margin-top: 10px; }
 .tg-hint { margin-top: 6px; }
@@ -1076,6 +1084,8 @@ a:hover { text-decoration: underline; }
 
   .kv-row { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 9px 12px; }
   .kv dt { font-size: 11px; text-transform: lowercase; }
+
+  .dns-actions .btn { width: 100%; }
 
   .banner { align-items: flex-start; flex-wrap: wrap; }
   .banner .btn { width: 100%; }

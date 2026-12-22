@@ -26,6 +26,7 @@
     zapretProfiles: '/api/zapret/profiles',
     zapretProfile: (name) => '/api/zapret/profiles/' + encodeURIComponent(name),
     zapretApply: '/api/zapret/apply',
+    dns: '/api/dns',
     restart: (name) => '/api/restart/' + encodeURIComponent(name),
     diagDump: '/api/diagnostics/dump',
     diagLast: '/api/diagnostics/dump/last'
@@ -126,7 +127,10 @@
     zapretError: null,
     zapretLoading: false,
     strategySaving: false,
-    strategyMessage: null
+    strategyMessage: null,
+    dnsLoading: false,
+    dnsSaving: false,
+    dnsMessage: null
   };
 
   const refs = {
@@ -166,6 +170,12 @@
     strategyState: null,
     strategyWarnings: null,
     strategyWarningList: null,
+    dnsCard: null,
+    dnsPrimary: null,
+    dnsSecondary: null,
+    dnsSave: null,
+    dnsSaveIcon: null,
+    dnsState: null,
     tgCard: null,
     tgList: null,
     tgOpen: null,
@@ -1619,6 +1629,93 @@
     }
   }
 
+  /* ---------------- DNS шлюза ---------------- */
+
+  function setDnsState(tone, text) {
+    if (!refs.dnsState) return;
+    refs.dnsState.dataset.tone = tone || '';
+    refs.dnsState.textContent = text || '';
+  }
+
+  function renderDns() {
+    if (!refs.dnsCard) return;
+    const busy = state.dnsSaving || state.dnsLoading;
+    refs.dnsPrimary.disabled = busy;
+    refs.dnsSecondary.disabled = busy;
+    refs.dnsSave.disabled = busy;
+    refs.dnsSave.classList.toggle('is-busy', state.dnsSaving);
+    setIcon(refs.dnsSaveIcon ? refs.dnsSaveIcon.querySelector('svg') : null, state.dnsSaving ? 'i-spinner' : 'i-save');
+    if (state.dnsSaving) {
+      setDnsState('warn', 'Применяем…');
+    } else if (state.dnsLoading) {
+      setDnsState('warn', 'Загрузка…');
+    } else if (state.dnsMessage) {
+      setDnsState(state.dnsMessage.tone, state.dnsMessage.text);
+    } else {
+      setDnsState('', '');
+    }
+  }
+
+  async function loadDns() {
+    if (!refs.dnsPrimary || state.dnsLoading) return;
+    state.dnsLoading = true;
+    renderDns();
+    try {
+      const res = await api(API.dns, { timeout: 15000 });
+      refs.dnsPrimary.value = (res && res.primary) || '';
+      refs.dnsSecondary.value = (res && res.secondary) || '';
+      state.dnsMessage = null;
+    } catch (err) {
+      if (err.status !== 401) {
+        state.dnsMessage = { tone: 'bad', text: 'Не удалось загрузить DNS: ' + truncate(err.message, 160) };
+        toast('bad', 'Не удалось загрузить DNS', err.message);
+      }
+    } finally {
+      state.dnsLoading = false;
+      renderDns();
+    }
+  }
+
+  async function saveDns() {
+    if (state.dnsSaving || state.dnsLoading) return;
+    const primary = refs.dnsPrimary.value.trim();
+    const secondary = refs.dnsSecondary.value.trim();
+    if (!primary) {
+      state.dnsMessage = { tone: 'bad', text: 'Укажите первичный DNS (IPv4)' };
+      renderDns();
+      toast('warn', 'Не указан первичный DNS', 'Введите IPv4-адрес, например 9.9.9.9.');
+      refs.dnsPrimary.focus();
+      return;
+    }
+    state.dnsMessage = null;
+    state.dnsSaving = true;
+    renderDns();
+    try {
+      const res = await api(API.dns, {
+        method: 'PUT',
+        body: JSON.stringify({ primary: primary, secondary: secondary }),
+        timeout: 90000
+      });
+      const savedPrimary = (res && res.primary) || primary;
+      const savedSecondary = (res && res.secondary) || '';
+      refs.dnsPrimary.value = savedPrimary;
+      refs.dnsSecondary.value = savedSecondary;
+      state.dnsMessage = { tone: 'ok', text: 'Сохранено · ' + timeNow() };
+      toast('ok', 'DNS шлюза сохранён', savedPrimary + (savedSecondary ? ' / ' + savedSecondary : '') + ' · mihomo перезапущен.');
+      loadStatus({ quiet: true });
+    } catch (err) {
+      if (err.status === 401) {
+        state.dnsMessage = { tone: 'bad', text: 'Требуется авторизация' };
+      } else {
+        state.dnsMessage = { tone: 'bad', text: 'Ошибка: ' + truncate(err.message, 160) };
+        toast('bad', 'Не удалось применить DNS', err.message);
+      }
+    } finally {
+      state.dnsSaving = false;
+      renderDns();
+    }
+  }
+
   /* ---------------- Конфигурация ---------------- */
 
   function renderConfig() {
@@ -1633,13 +1730,14 @@
       { label: 'SOCKS-прокси', value: cfg.socks || '—' },
       { label: 'BASE_DOMAIN', value: cfg.base_domain || '—', mono: true },
       { label: 'WG-подсеть (FreeTurn)', value: cfg.wg_subnet || '—', mono: true },
+      { label: 'DNS шлюза', value: cfg.dns_primary ? (cfg.dns_primary + (cfg.dns_secondary ? ' / ' + cfg.dns_secondary : '')) : '—', mono: true },
       { label: 'FreeTurn', value: cfg.freeturn_version || '—', mono: true },
       { label: 'QUIC DROP', value: cfg.quic_drop, bool: true },
       { label: 'Telegram-прокси', boolValue: cfg.tgws_enabled === true, yes: 'включён', no: 'выключен' },
       { label: 'mihomo API', value: (st && st.mihomo_api) || '—', tone: st && st.mihomo_api === 'ok' ? 'ok' : 'warn' }
     ];
     if (cfg.tg_link_ip) {
-      rows.splice(7, 0, { label: 'IP для Telegram', value: cfg.tg_link_ip, mono: true });
+      rows.splice(rows.length - 1, 0, { label: 'IP для Telegram', value: cfg.tg_link_ip, mono: true });
     }
 
     for (const row of rows) {
@@ -2054,6 +2152,7 @@
     refs.editor.addEventListener('input', onEditorInput);
     refs.strategySave.addEventListener('click', () => { saveStrategy(); });
     refs.strategyApply.addEventListener('click', () => { applyStrategy(); });
+    refs.dnsSave.addEventListener('click', () => { saveDns(); });
 
     refs.editor.addEventListener('keydown', (event) => {
       if ((event.ctrlKey || event.metaKey) && (event.key === 's' || event.key === 'S')) {
@@ -2116,6 +2215,12 @@
     refs.strategyState = $('#strategy-state');
     refs.strategyWarnings = $('#strategy-warnings');
     refs.strategyWarningList = $('#strategy-warning-list');
+    refs.dnsCard = $('#dns-card');
+    refs.dnsPrimary = $('#dns-primary');
+    refs.dnsSecondary = $('#dns-secondary');
+    refs.dnsSave = $('#dns-save');
+    refs.dnsSaveIcon = $('#dns-save-icon');
+    refs.dnsState = $('#dns-state');
     refs.tgCard = $('#tg-card');
     refs.tgList = $('#tg-list');
     refs.tgOpen = $('#tg-open');
@@ -2153,11 +2258,13 @@
     renderProbes();
     renderHero();
     renderConfig();
+    renderDns();
     renderTailscale();
     renderTabs();
     renderEditor();
 
     loadStatus();
+    loadDns();
     loadList(state.currentList);
     loadZapretProfiles();
     startPolling();

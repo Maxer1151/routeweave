@@ -51,7 +51,19 @@ Routeweave — домашний шлюз, который по своей при�
 - Панель работает от системного пользователя `routeweave`, а не от root.
   Все привилегированные операции выполняются через `sudo -n` строго по
   allowlist из `/etc/sudoers.d/routeweave-panel`: перезапуск конкретных
-  юнитов и пять helper-скриптов, без wildcard и без произвольных команд.
+  юнитов и восемь helper-скриптов, без wildcard и без произвольных команд.
+- Helper `routeweave-dns-set.sh` (настройка DNS mihomo) строго проверяет
+  IPv4-адреса `--primary`/`--secondary`, правит в `.env` только два ключа
+  `DNS_PRIMARY`/`DNS_SECONDARY` через `awk -v` (без `source`/`eval`) с
+  сохранением остальных строк, комментариев, прав и владельца, отклоняет
+  симлинки и использует временные файлы `mktemp` + атомарный `mv`. Новый
+  `config.yaml` рендерит только root-owned копией
+  `/opt/routeweave-panel/render_mihomo.py` (владелец root, без записи для
+  группы/других), проверяет непустоту и права `0600`, перезапускает `mihomo`,
+  а при ошибке рестарта откатывает оба файла из резервных копий и повторяет
+  перезапуск. Секреты helper не печатает. Панель пишет `.env` только через
+  этот root-helper и сама его не редактирует; API `PUT /api/dns` принимает
+  только JSON до 1 КБ с IPv4-адресами.
 - Helper `routeweave-tailscale-state.sh` только читает состояние Tailscale
   (`systemctl is-active`, `tailscale status --json`, счётчики sysfs) и
   возвращает агрегаты — статус, tailnet-адрес, флаги exit node, счётчики и

@@ -336,6 +336,7 @@ def test_static_uninstall_removes_guard_and_dump_state():
     assert helpers, "не найден массив HELPERS"
     helper_paths = helpers.group(1).split()
     assert "/usr/local/sbin/routeweave-guard.sh" in helper_paths
+    assert "/usr/local/sbin/routeweave-dns-set.sh" in helper_paths
     assert "/usr/local/sbin/routeweave-diag-dump.sh" in helper_paths
 
     # Снимки: только состояние маршрутизации, секретов нет, каталог наш.

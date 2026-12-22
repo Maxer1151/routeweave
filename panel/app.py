@@ -6,11 +6,14 @@
 ``/etc/sudoers.d/routeweave-panel``: ``systemctl restart`` для mihomo,
 zapret-nfqws и самой панели, запуск routeweave-lists-update.service и
 helper-скрипты в ``/usr/local/sbin`` (состояние tg-ws-proxy и Tailscale,
-диагностический снимок состояния, применение профилей zapret). Стратегии
-default/профилей пишутся только через root-helper
+диагностический снимок состояния, применение профилей zapret, настройка
+DNS mihomo). Стратегии default/профилей пишутся только через root-helper
 ``routeweave-zapret-profile-set.sh``: панель не редактирует zapret.conf
-напрямую. Прямых обращений к Docker-сокету и запусков systemctl/docker без
-sudo в коде нет.
+напрямую. DNS-апстримы mihomo меняются только через root-helper
+``routeweave-dns-set.sh``: панель не правит .env/config.yaml сама, helper
+проверяет IPv4, перегенерирует config.yaml root-owned копией
+render_mihomo.py и перезапускает mihomo. Прямых обращений к Docker-сокету и
+запусков systemctl/docker без sudo в коде нет.
 
 Каталог конфигурации задаётся переменной окружения ``ROUTEWEAVE_ETC``
 (по умолчанию системный каталог routeweave). Доступ только по
@@ -19,6 +22,7 @@ Basic-авторизации (PANEL_USER / PANEL_PASS).
 
 import base64
 import copy
+import ipaddress
 import json
 import logging
 import os
@@ -67,6 +71,7 @@ LISTS = {
 UPDATER = "/usr/local/sbin/routeweave-update-lists.sh"
 ZAPRET_APPLY = "/usr/local/sbin/routeweave-zapret-apply.sh"
 ZAPRET_PROFILE_SET = "/usr/local/sbin/routeweave-zapret-profile-set.sh"
+DNS_SET = "/usr/local/sbin/routeweave-dns-set.sh"
 TGWS_RESTART = "/usr/local/sbin/routeweave-tgws-restart.sh"
 TGWS_STATE = "/usr/local/sbin/routeweave-tgws-state.sh"
 TAILSCALE_STATE = "/usr/local/sbin/routeweave-tailscale-state.sh"
@@ -78,6 +83,8 @@ TGWS_PORT = 1443
 MAX_LIST_BYTES = 200_000
 MAX_DUMP_BYTES = 262_144
 MAX_PROFILE_BYTES = 4096
+MAX_DNS_BYTES = 1024
+DNS_DEFAULT_PRIMARY = "9.9.9.9"
 DIAG_DUMP_NAME_RE = re.compile(r"dump-\d{8}-\d{6}\.txt")
 DOMAIN_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 DOMAIN_TLD_RE = re.compile(r"[a-z]{2,63}")
@@ -966,6 +973,7 @@ def _status_payload() -> dict:
         "tailscaled": tailscale["daemon"],
     }
     socks_set = bool(env_value("SOCKS_URL"))
+    dns_values = _dns_values()
     tg_link_ip = TG_LINK_IP or SERVER_IP
     tg_link = _tg_link(tg_link_ip)
     mihomo_state = "ok" if status_code == 200 else f"недоступен ({version[:80]})"
@@ -979,6 +987,8 @@ def _status_payload() -> dict:
             "socks": "задан" if socks_set else "не задан (гео → напрямую)",
             "base_domain": env_value("BASE_DOMAIN") or "—",
             "wg_subnet": env_value("WG_SUBNET") or "—",
+            "dns_primary": dns_values["primary"],
+            "dns_secondary": dns_values["secondary"],
             "freeturn_version": freeturn_version(),
             "quic_drop": env_value("QUIC_DROP", "yes"),
             "tgws_enabled": tgws_enabled(tgws),
@@ -1631,6 +1641,86 @@ async def api_zapret_profile_put(name: str, request: Request):
     profiles = _zapret_profiles()
     entry = next((item for item in profiles if item["name"] == name), None)
     return {"ok": True, "profile": entry, "warnings": _zapret_warnings(profiles)}
+
+
+def _dns_values() -> dict:
+    """Текущие DNS-апстримы из свежего .env (primary по умолчанию 9.9.9.9)."""
+    env = load_env()
+    primary = (env.get("DNS_PRIMARY") or "").strip() or DNS_DEFAULT_PRIMARY
+    secondary = (env.get("DNS_SECONDARY") or "").strip()
+    return {"primary": primary, "secondary": secondary}
+
+
+def _dns_ipv4(value: str, key: str) -> str:
+    """Строгая проверка IPv4-адреса DNS-апстрима."""
+    try:
+        addr = ipaddress.IPv4Address(value)
+    except ValueError:
+        raise HTTPException(400, f"{key}: ожидается IPv4-адрес") from None
+    if str(addr) != value:
+        raise HTTPException(400, f"{key}: ожидается IPv4-адрес")
+    return value
+
+
+def _validate_dns_payload(data) -> tuple[str, str]:
+    """Проверить JSON-тело PUT /api/dns: primary обязателен, secondary — нет."""
+    if not isinstance(data, dict):
+        raise HTTPException(400, "Тело запроса должно быть JSON-объектом")
+    if "primary" not in data:
+        raise HTTPException(400, "Поле primary обязательно")
+    if not isinstance(data["primary"], str):
+        raise HTTPException(400, "Поле primary должно быть строкой")
+    primary = data["primary"].strip()
+    if not primary:
+        raise HTTPException(400, "DNS_PRIMARY: ожидается IPv4-адрес")
+    _dns_ipv4(primary, "DNS_PRIMARY")
+
+    secondary_raw = data.get("secondary", "")
+    if not isinstance(secondary_raw, str):
+        raise HTTPException(400, "Поле secondary должно быть строкой")
+    secondary = secondary_raw.strip()
+    if secondary:
+        _dns_ipv4(secondary, "DNS_SECONDARY")
+    return primary, secondary
+
+
+@app.get("/api/dns")
+def api_dns_get():
+    return _dns_values()
+
+
+@app.put("/api/dns")
+async def api_dns_put(request: Request):
+    declared = (request.headers.get("content-length") or "").strip()
+    if declared and len(declared) <= 12:
+        try:
+            if int(declared) > MAX_DNS_BYTES:
+                raise HTTPException(413, "Тело запроса больше 1 КБ")
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_DNS_BYTES:
+            raise HTTPException(413, "Тело запроса больше 1 КБ")
+        chunks.append(chunk)
+    try:
+        data = json.loads(b"".join(chunks).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(400, "Тело запроса должно быть корректным JSON") from exc
+
+    primary, secondary = _validate_dns_payload(data)
+    result = sudo_run(
+        [DNS_SET, "--primary", primary, "--secondary", secondary], timeout=60
+    )
+    if result.returncode != 0:
+        raise _sudo_error(result, "Не удалось применить DNS")
+
+    with STATUS_LOCK:
+        STATUS_CACHE["payload"] = None
+        STATUS_CACHE["at"] = None
+    return {"ok": True, "primary": primary, "secondary": secondary}
 
 
 @app.get("/api/lists/{name}")

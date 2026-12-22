@@ -109,6 +109,13 @@
 
 ### Добавлено
 
+- Панель: карточка «DNS шлюза» и API `GET`/`PUT /api/dns` — первичный и
+  вторичный апстрим DNS mihomo (`DNS_PRIMARY`/`DNS_SECONDARY` в `.env`, по
+  умолчанию `9.9.9.9`). Запись только через root-helper
+  `routeweave-dns-set.sh`: строгая IPv4-валидация, атомарная правка двух
+  ключей с сохранением комментариев/прав/владельца, рендер `config.yaml`
+  root-owned копией `/opt/routeweave-panel/render_mihomo.py`, перезапуск
+  mihomo и откат обоих файлов с повторным рестартом при сбое.
 - Сторож маршрутизации: `routeweave-guard.sh` и `routeweave-guard.timer` — раз
   в 60 с проверяют `ip_forward`, nft-таблицу `inet mihomo`, `default` в
   таблице 2022, правило NFQUEUE на `QNUM`, привязку очереди к `nfqws` и

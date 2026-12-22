@@ -292,6 +292,31 @@
         </dl>
 
         <div class="side-cards">
+          <div class="mini-card" id="dns-card">
+            <h3 class="mini-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>
+              DNS шлюза
+            </h3>
+            <p class="mini-text">Апстрим DNS mihomo: первичный (обязательно) и вторичный (необязательно) IPv4-адреса. Сохранение меняет <code>.env</code>, перегенерирует <code>config.yaml</code> и перезапускает mihomo.</p>
+            <div class="dns-form">
+              <label class="field">
+                <span class="field-label">Первичный DNS</span>
+                <input class="input" id="dns-primary" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="15" placeholder="9.9.9.9" required aria-describedby="dns-state">
+              </label>
+              <label class="field">
+                <span class="field-label">Вторичный DNS</span>
+                <input class="input" id="dns-secondary" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="15" placeholder="необязательно" aria-describedby="dns-state">
+              </label>
+            </div>
+            <div class="strategy-actions dns-actions">
+              <button type="button" class="btn" id="dns-save">
+                <span class="btn-icon" id="dns-save-icon" aria-hidden="true"><svg class="icon"><use href="#i-save"/></svg></span>
+                <span>Сохранить DNS</span>
+              </button>
+              <p class="strategy-state" id="dns-state" role="status"></p>
+            </div>
+          </div>
+
           <div class="mini-card">
             <h3 class="mini-title">
               <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
