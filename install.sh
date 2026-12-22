@@ -1727,10 +1727,10 @@ case "$(port53_owner)" in
     systemctl restart systemd-resolved
     # Атомарная замена: временный файл в /etc + mv (никаких rm -f + запись).
     RESOLV_TMP=$(mktemp /etc/.resolv.conf.XXXXXX)
-    printf 'nameserver 77.88.8.8\nnameserver 77.88.8.1\n' > "$RESOLV_TMP"
+    printf 'nameserver 9.9.9.9\n' > "$RESOLV_TMP"
     chmod 0644 "$RESOLV_TMP"
     mv -f "$RESOLV_TMP" /etc/resolv.conf
-    ok "Порт 53 свободен (системный DNS теперь 77.88.8.8, после старта mihomo — он сам)"
+    ok "Порт 53 свободен (системный DNS теперь 9.9.9.9, после старта mihomo — он сам)"
     ;;
   other)
     warn "Порт 53 занят (UDP/TCP) неизвестным сервисом — mihomo не сможет слушать DNS!"

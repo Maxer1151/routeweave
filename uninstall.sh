@@ -760,7 +760,7 @@ if [ -e "$BACKUP_DIR/resolv.conf.orig" ]; then
 elif [ -e "$BACKUP_DIR/resolv.conf.orig.restored" ]; then
   info "resolv.conf уже восстанавливался ранее — текущий файл не перезаписываю"
 else
-  warn "бэкапа $BACKUP_DIR/resolv.conf.orig нет — верните DNS вручную (например, nameserver 192.168.1.1 или 77.88.8.8)"
+  warn "бэкапа $BACKUP_DIR/resolv.conf.orig нет — верните DNS вручную (например, nameserver 192.168.1.1 или 9.9.9.9)"
 fi
 
 restore_dropin "$RESOLVED_DROPIN" "$BACKUP_DIR/resolved-routeweave.conf.orig"
@@ -825,11 +825,11 @@ if [ "$resolv_on_stub" = 1 ]; then
     else
       dns_tmp=""
       if dns_tmp=$(mktemp /etc/.resolv.conf.fallback.XXXXXX 2>/dev/null); then
-        if printf 'nameserver 77.88.8.8\nnameserver 77.88.8.1\n' > "$dns_tmp" 2>/dev/null; then
+        if printf 'nameserver 9.9.9.9\n' > "$dns_tmp" 2>/dev/null; then
           chmod 0644 "$dns_tmp" >/dev/null 2>&1 || true
           chown root:root "$dns_tmp" >/dev/null 2>&1 || true
           if mv -f "$dns_tmp" /etc/resolv.conf 2>/dev/null; then
-            warn "systemd-resolved stub не поднялся (53 никто не слушает) — в /etc/resolv.conf записан публичный DNS 77.88.8.8/77.88.8.1"
+            warn "systemd-resolved stub не поднялся (53 никто не слушает) — в /etc/resolv.conf записан публичный DNS 9.9.9.9"
           else
             err "не удалось заменить /etc/resolv.conf — верните DNS вручную"
             rm -f "$dns_tmp" || true

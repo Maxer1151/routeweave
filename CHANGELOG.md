@@ -203,6 +203,9 @@
 
 ### Изменено
 
+- DNS mihomo: дефолтный апстрим переведён с `77.88.8.8`/`77.88.8.1` на
+  `9.9.9.9` (Quad9); fallback `/etc/resolv.conf` в `install.sh` и
+  `uninstall.sh` также пишет `nameserver 9.9.9.9`.
 - tg-ws-proxy: образ обновлён с v2.5.8 до v2.7.0
   (`sha256:1a4d03e9…`): HTTP/2 для медиа в `cfproxy` (работает только в
   TLS-режиме; при `TG_CF_DISABLE_TLS=true` остаётся WebSocket), накопленные

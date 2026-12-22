@@ -537,8 +537,8 @@ def main(argv=None) -> int:
             "enhanced-mode": "fake-ip",
             "fake-ip-range": "198.18.0.1/16",
             "fake-ip-filter": fake_ip_filter,
-            "nameserver": ["77.88.8.8", "77.88.8.1"],
-            "default-nameserver": ["77.88.8.8"],
+            "nameserver": ["9.9.9.9"],
+            "default-nameserver": ["9.9.9.9"],
         },
         "proxies": proxies,
         "proxy-groups": [
